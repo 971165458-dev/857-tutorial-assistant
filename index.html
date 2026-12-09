@@ -586,7 +586,7 @@
       <form method="dialog">
         <button type="submit" class="guide-back">返回</button>
       </form>
-      <button type="button" class="ios-confirm" id="ios-confirm" disabled>了解了（请阅读 3 秒）</button>
+      <button type="button" class="ios-confirm" id="ios-confirm" disabled>了解（3 秒）</button>
     </div>
   </dialog>
   <script>
@@ -705,16 +705,26 @@
     document.querySelector('[data-device="ios"]').addEventListener('click', () => {
       if (iosNotice.open) return;
 
+      clearInterval(iosTimer);
       iosConfirm.disabled = true;
-      iosConfirm.textContent = '了解了（请阅读 3 秒）';
+      iosConfirm.textContent = '了解（3 秒）';
       iosNotice.showModal();
-      iosTimer = setTimeout(() => {
+      const deadline = performance.now() + 3000;
+      iosTimer = setInterval(() => {
+        const remaining = Math.ceil((deadline - performance.now()) / 1000);
+        if (remaining > 0) {
+          iosConfirm.textContent = `了解（${remaining} 秒）`;
+          return;
+        }
+        clearInterval(iosTimer);
+        iosConfirm.textContent = '了解';
         iosConfirm.disabled = false;
-        iosConfirm.textContent = '了解了';
-      }, 3000);
+      }, 1000);
     });
 
-    iosNotice.addEventListener('close', () => clearTimeout(iosTimer));
+    iosNotice.addEventListener('close', () => {
+      if (!iosNotice.open) clearInterval(iosTimer);
+    });
     iosConfirm.addEventListener('click', () => {
       if (iosNotice.open && !iosConfirm.disabled) location.assign(blog + '/blog/ash7');
     });
