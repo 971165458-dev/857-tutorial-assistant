@@ -292,7 +292,7 @@ body:not([data-page="home"]) .guide-links {
   color: #11151b;
 }
 
-.account-icon svg {
+.account-icon :is(svg, img) {
   display: block;
   width: 48%;
   height: 48%;
@@ -308,7 +308,7 @@ body:not([data-page="home"]) .guide-links {
   background: #f8e9f0;
 }
 
-.account-icon.tiktok svg {
+.account-icon.tiktok :is(svg, img) {
   filter: drop-shadow(-1px -1px 0 #25f4ee) drop-shadow(1px 1px 0 #fe2c55);
 }
 
