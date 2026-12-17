@@ -1,0 +1,164 @@
+(() => {
+  const repository = '971165458-dev/857-tutorial-assistant';
+  const github = 'https://api.github.com/';
+  const repo = 'repos/' + repository;
+  const text = new TextEncoder();
+  const decode = new TextDecoder();
+  const groups = ['telegram','x','tiktok'];
+  const encrypted = /(<script type="application\/octet-stream" id="encrypted-article" data-password-group="([^"]+)">\s*)([\w+/]+={0,2})(\s*<\/script>)/;
+  let token = '';
+
+  async function request(route, {method = 'GET', raw = false, data, allowMissing = false} = {}) {
+    const response = await fetch(github + route, {
+      method, cache:'no-store', signal:AbortSignal.timeout(25000),
+      headers: {
+        Authorization:'Bearer ' + token,
+        Accept:raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
+        ...(data ? {'Content-Type':'application/json'} : {}),
+      },
+      body:data ? JSON.stringify(data) : undefined,
+    });
+    if (response.status === 404 && allowMissing) return null;
+    if (response.status === 401 || response.status === 403) {
+      throw new Error('GitHub 授权失败，请检查令牌及仓库权限。');
+    }
+    if (!response.ok) throw new Error('GitHub 请求失败，请稍后重试。');
+    return raw ? response.text() : response.json();
+  }
+
+  const head = async () => (await request(repo + '/git/ref/heads/main')).object.sha;
+  const read = (path, revision, allowMissing = false) =>
+    request(repo + '/contents/' + path.split('/').map(encodeURIComponent).join('/') + '?ref=' + revision, {raw:true, allowMissing});
+  const bytes = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
+  function base64(value) {
+    let buffer = '';
+    for (let start = 0; start < value.length; start += 8192) {
+      buffer += String.fromCharCode(...value.subarray(start,start+8192));
+    }
+    return btoa(buffer);
+  }
+
+  const hash = value => crypto.subtle.digest('SHA-256', text.encode(value));
+  const version = async value =>
+    Array.from(new Uint8Array(await hash(value)), byte => byte.toString(16).padStart(2,'0')).join('');
+  async function key(group, revision) {
+    const {passwords} = JSON.parse(await read('daily-password.json', revision));
+    if (typeof passwords?.[group] !== 'string') throw new Error('当前密码组缺少密码。');
+    return crypto.subtle.importKey('raw',await hash(passwords[group]),'AES-GCM',false,['encrypt','decrypt']);
+  }
+
+  async function commit(files, revision, headline) {
+    const result = await request('graphql', {method:'POST', data:{
+      query:'mutation Save($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid url } } }',
+      variables:{input:{
+        branch:{repositoryNameWithOwner:repository,refName:'refs/heads/main'},
+        expectedHeadOid:revision,
+        message:{headline},
+        fileChanges:{additions:Object.entries(files).map(([path, value]) => ({
+          path, contents:base64(text.encode(value)),
+        }))},
+      }},
+    }});
+    const saved = result.data?.createCommitOnBranch?.commit;
+    if (!saved?.oid) throw new Error('提交失败。请检查仓库写入权限，或重新打开页面检查是否有新版本。');
+    return saved;
+  }
+
+  async function listPages() {
+    const revision = await head();
+    const {tree} = await request(repo + '/git/trees/' + revision + '?recursive=1');
+    const paths = tree.map(item => item.path).filter(path =>
+      /^(?:index\.html|(?:articles|contact|navigation|passwords|services)\/index\.html|articles\/[a-z\d-]+\/index\.html|(?:telegram|x|tiktok)\/(?:tutorials\/)?index\.html)$/.test(path));
+    return Promise.all(paths.map(async path => {
+      const html = await read(path,revision);
+      return {path,title:html.match(/<title>([^<]*)<\/title>/i)?.[1].split(' · ')[0] || path};
+    }));
+  }
+
+  async function editPage(path, method, data) {
+    const revision = await head();
+    const html = await read(path, revision);
+    const currentVersion = await version(html);
+    const locked = html.match(encrypted);
+    if (method === 'GET') {
+      if (!locked) return {html,version:currentVersion};
+      const payload = bytes(locked[3]);
+      const plain = await crypto.subtle.decrypt({name:'AES-GCM',iv:payload.slice(0,12)},await key(locked[2],revision),payload.slice(12));
+      return {markdown:decode.decode(plain),version:currentVersion};
+    }
+
+    if (currentVersion !== data.version) throw new Error('仓库里的页面已有新版本。请保留草稿后重新打开页面。');
+    let next = data.html;
+    if (locked) {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const payload = new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},await key(locked[2],revision),text.encode(data.markdown)));
+      const encryptedBody = new Uint8Array(iv.length + payload.length);
+      encryptedBody.set(iv);
+      encryptedBody.set(payload,iv.length);
+      next = html.replace(encrypted, (_, open, _group, _payload, close) => open + base64(encryptedBody) + close);
+    }
+    if (typeof next !== 'string' || !/^<!doctype html>/i.test(next) || !/<\/html>\s*$/i.test(next)) throw new Error('请输入完整的 HTML 页面。');
+    if (next === html) return {version:currentVersion, unchanged:true};
+    return {version:await version(next),commit:await commit({[path]:next},revision,'更新教程助手页面 ' + path)};
+  }
+
+  async function newTutorial({title, slug, platform}) {
+    title = title.trim();
+    if (!title || !/^[a-z\d][a-z\d-]{0,62}$/.test(slug) || !groups.includes(platform)) {
+      throw new Error('请填写标题、英文路径和所属平台。');
+    }
+    const revision = await head();
+    const path = 'articles/' + slug + '/index.html';
+    const parent = platform + '/tutorials/index.html';
+    const [existing, listing] = await Promise.all([read(path,revision,true),read(parent,revision)]);
+    if (existing !== null) throw new Error('这个教程路径已存在。');
+    const page = new DOMParser().parseFromString(listing,'text/html');
+    const list = page.querySelector('.tutorial-list');
+    if (!list) throw new Error('找不到平台教程列表。');
+    const item = page.createElement('li');
+    const link = page.createElement('a');
+    link.className = 'account-option';
+    link.href = '../../' + path;
+    link.textContent = title;
+    item.append(link);
+    list.append(item);
+    page.title = title + ' · 857 教程助手';
+    page.body.dataset.page = 'directory';
+    const stylesheet = page.createElement('link');
+    stylesheet.rel = 'stylesheet';
+    stylesheet.href = '../../assets/directory.css';
+    page.head.append(stylesheet);
+    const main = page.querySelector('main');
+    main.classList.add('directory-panel');
+    main.querySelector('h1').textContent = title;
+    const article = page.createElement('article');
+    article.className = 'article-content';
+    article.textContent = '请编辑教程正文。';
+    const back = main.querySelector('.guide-back');
+    back.href = '../../' + parent;
+    const updatedList = listing.replace(/(<ul class="tutorial-list">[\s\S]*?)(<\/ul>)/, (_, start, end) => start + '\n      ' + item.outerHTML + '\n    ' + end);
+    list.replaceWith(article);
+    const files = {[path]:'<!doctype html>\n' + page.documentElement.outerHTML + '\n', [parent]:updatedList};
+    return {path,commit:await commit(files,revision,'新增教程 ' + slug)};
+  }
+
+  window.onlineEditor = {
+    async authorize(value) {
+      token = value;
+      try {
+        await request('user');
+        await head();
+      } catch (error) {
+        token = '';
+        throw error;
+      }
+    },
+    async api(url, method, data) {
+      const route = new URL(url, location.href);
+      if (route.pathname === '/api/pages') return listPages();
+      if (route.pathname === '/api/page') return editPage(route.searchParams.get('path'),method,data);
+      if (route.pathname === '/api/tutorial') return newTutorial(data);
+      throw new Error('该后台操作不可用。');
+    },
+  };
+})();

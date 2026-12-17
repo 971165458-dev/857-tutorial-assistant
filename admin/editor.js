@@ -10,7 +10,8 @@ const guideEditor = byId('guide-editor');
 const guideActions = byId('guide-actions');
 const removeGuide = byId('remove-guide-option');
 const token = document.querySelector('[name="editor-token"]').content;
-const autoPublish = document.querySelector('[name="auto-publish"]').content === 'true';
+const online = token === '__EDITOR_TOKEN__';
+const autoPublish = online || document.querySelector('[name="auto-publish"]').content === 'true';
 const commitLink = byId('commit-link');
 let active = null;
 let selected = null;
@@ -36,6 +37,7 @@ function selectElement(element) {
 }
 
 async function api(url, method = 'GET', data) {
+  if (online) return window.onlineEditor.api(url, method, data);
   const response = await fetch(url, {
     method,
     headers: { 'x-editor-token': token, 'content-type': 'application/json' },
@@ -110,7 +112,7 @@ function render() {
   const doc = new DOMParser().parseFromString(source.value, 'text/html');
   const base = doc.createElement('base');
   base.dataset.adminPreview = '';
-  base.href = new URL('/site/' + active.path, location.href).href;
+  base.href = new URL((online ? '../' : '/site/') + active.path, location.href).href;
   const policy = doc.createElement('meta');
   policy.dataset.adminPreview = '';
   policy.httpEquiv = 'Content-Security-Policy';
@@ -439,6 +441,33 @@ window.addEventListener('beforeunload', event => {
   if (dirty) event.preventDefault();
 });
 
-loadPages().then(() => openPage('articles/ash7/index.html')).catch(error => {
-  status.textContent = error.message;
-});
+async function start() {
+  await loadPages();
+  await openPage('articles/ash7/index.html');
+}
+if (online) {
+  const auth = byId('github-auth');
+  const message = byId('github-auth-status');
+  auth.addEventListener('cancel', event => event.preventDefault());
+  byId('github-auth-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = event.submitter;
+    const credential = form.elements.token.value.trim();
+    form.reset();
+    button.disabled = true;
+    message.textContent = '正在连接 GitHub…';
+    try {
+      await window.onlineEditor.authorize(credential);
+      await start();
+      auth.close();
+    } catch (error) {
+      message.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  auth.showModal();
+} else {
+  start().catch(error => { status.textContent = error.message; });
+}

@@ -148,7 +148,7 @@ const server = createServer(async (req, res) => {
       const html = await readFile(join(admin, 'index.html'), 'utf8')
       return reply(200, html.replace('__EDITOR_TOKEN__', token).replace('__AUTO_PUBLISH__', String(autoPublish)), types['.html'])
     }
-    if (isRead && ['/editor.js','/style.css'].includes(url.pathname)) {
+    if (isRead && ['/editor.js','/online.js','/style.css'].includes(url.pathname)) {
       return reply(200, await readFile(join(admin, url.pathname.slice(1))), types[extname(url.pathname)])
     }
     if (isRead && (url.pathname === '/site/profile.png' || /^\/site\/(?:assets|images)\/(?:[\w.-]+\/)*[\w.-]+$/.test(url.pathname))) {
