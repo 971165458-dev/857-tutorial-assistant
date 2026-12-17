@@ -1,6 +1,6 @@
 (() => {
   const repository = '971165458-dev/857-tutorial-assistant';
-  const appId = '2409511';
+  const appId = '4208905';
   const github = 'https://api.github.com/';
   const repo = 'repos/' + repository;
   const text = new TextEncoder();
