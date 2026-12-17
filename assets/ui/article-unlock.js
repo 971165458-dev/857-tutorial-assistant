@@ -1,0 +1,90 @@
+(() => {
+  const form = document.querySelector('[data-unlock]');
+  if (!form || document.documentElement.dataset.inAppBrowser) return;
+
+  const status = form.querySelector('[role="status"]');
+  const content = document.querySelector('[data-article-content]');
+  const root = new URL('../../', document.currentScript.src);
+  const ciphertext = document.getElementById('encrypted-article').textContent.trim();
+  const allowed = new Set('a b blockquote br code del div em figcaption figure h1 h2 h3 h4 h5 h6 hr i img li ol p pre section small span strong table tbody td th thead tr ul video iframe'.split(' '));
+  const remove = new Set(['script', 'style', 'object', 'embed', 'template', 'noscript']);
+  const frames = new Set(['www.youtube.com', 'www.youtube-nocookie.com', 'player.bilibili.com', 'embed.wave.video']);
+
+  function safeURL(input) {
+    const value = input.trim().replace(/^(?:https?:)?\/\/(?:www\.)?ash857\.cc\.cd(?=\/|$)/i, '');
+    if (value.startsWith('/blog/')) {
+      const item = /^\/blog\/([a-z0-9-]+)\/?([?#].*)?$/i.exec(value);
+      if (item) return new URL('articles/' + item[1] + '/index.html' + (item[2] ?? ''), root);
+      return null;
+    }
+    if (value.startsWith('/#')) return new URL(value.slice(2) + '/index.html', root);
+    if (value.startsWith('/') && !value.startsWith('//')) return new URL(value.slice(1), root);
+    if (value.startsWith('#')) return new URL(value, window.location.href);
+    if (!/^(https?:|mailto:)/i.test(value)) return null;
+    try { return new URL(value); } catch { return null; }
+  }
+
+  function clean(parent, output) {
+    for (const child of parent.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        output.append(document.createTextNode(child.textContent));
+        continue;
+      }
+      const tag = child.localName;
+      if (!tag || remove.has(tag)) continue;
+      if (!allowed.has(tag)) { clean(child, output); continue; }
+      const node = document.createElement(tag);
+      for (const attr of ['href', 'src']) {
+        const value = child.getAttribute(attr);
+        if (!value || (attr === 'href' ? tag !== 'a' : !['img', 'iframe', 'video'].includes(tag))) continue;
+        const url = safeURL(value);
+        if (!url || (tag === 'iframe' && (url.protocol !== 'https:' || !frames.has(url.hostname)))) continue;
+        node.setAttribute(attr, url.href);
+      }
+      if (tag === 'img' || tag === 'iframe') node.loading = 'lazy';
+      if (tag === 'img') node.alt = child.getAttribute('alt') ?? '';
+      if (tag === 'iframe') {
+        if (!node.hasAttribute('src')) continue;
+        node.title = '视频';
+        node.allowFullscreen = true;
+        node.referrerPolicy = 'strict-origin-when-cross-origin';
+      }
+      if (tag === 'video') { node.controls = true; node.playsInline = true; }
+      for (const key of ['color', 'text-align']) {
+        const value = child.style?.getPropertyValue(key).trim();
+        if (/^(#[\da-f]{3,8}|left|center|right)$/i.test(value ?? '')) node.style.setProperty(key, value);
+      }
+      for (const name of child.classList) {
+        if (/^(tutorial-[\w-]+|article-video)$/.test(name)) node.classList.add(name);
+      }
+      const layout = child.getAttribute('data-layout');
+      if (node.classList.contains('tutorial-section') && /^(text|text-image|image-text|text-icon)$/.test(layout)) node.dataset.layout = layout;
+      clean(child, node);
+      output.append(node);
+    }
+  }
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = form.querySelector('button');
+    button.disabled = true;
+    try {
+      const password = new FormData(form).get('password');
+      const bytes = Uint8Array.from(atob(ciphertext), char => char.charCodeAt(0));
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(password));
+      const key = await crypto.subtle.importKey('raw', digest, 'AES-GCM', false, ['decrypt']);
+      const source = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12) }, key, bytes.slice(12));
+      const parsed = new DOMParser().parseFromString(marked.parse(new TextDecoder().decode(source)), 'text/html');
+      const nodes = document.createDocumentFragment();
+      clean(parsed.body, nodes);
+      content.replaceChildren(nodes);
+      content.hidden = false;
+      form.reset();
+      form.hidden = true;
+    } catch {
+      status.textContent = '解锁失败，请核对文章密码。';
+    } finally {
+      button.disabled = false;
+    }
+  });
+})();

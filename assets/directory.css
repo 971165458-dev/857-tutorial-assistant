@@ -1,0 +1,98 @@
+.directory-panel {
+  width: min(900px, calc(100% - 24px));
+  margin-block: 0 auto;
+}
+.directory-group + .directory-group { margin-top: 24px; }
+.directory-group h2 { font-size: 1.1rem; }
+.directory-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 12px;
+}
+.directory-card {
+  display: block;
+  padding: 14px;
+  border: 1px solid var(--tile-border);
+  border-radius: 14px;
+  background: var(--tile-background);
+  color: var(--text-color);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.directory-card:hover, .directory-card:focus-visible { border-color: var(--theme-accent); background: var(--accent-tint); }
+.directory-card-heading, .directory-profile { display: flex; gap: 12px; align-items: center; }
+.directory-card h2, .directory-card h3, .directory-profile h2 { margin: 0; font-size: 1.05rem; }
+.directory-card p, .directory-profile p { margin: 5px 0 0; color: var(--secondary-text); }
+.directory-card-heading img, .directory-profile img { width: 42px; height: 42px; border-radius: 10px; object-fit: cover; }
+.directory-profile { margin-block-end: 16px; }
+.directory-badge { display: inline-block; margin-top: 8px; padding: 2px 8px; border-radius: 8px; background: var(--accent-tint); color: var(--accent-hover); font-size: .8em; }
+.article-list { display: grid; gap: 12px; }
+.article-list-card { display: flex; align-items: center; gap: 14px; }
+.article-list-card > img { width: clamp(66px, 18vw, 118px); aspect-ratio: 16 / 10; border-radius: 9px; object-fit: cover; }
+.article-cover { width: 100%; max-height: 300px; object-fit: cover; border-radius: 14px; }
+.article-content { overflow-wrap: anywhere; line-height: 1.65; }
+.article-content img { max-width: 100%; height: auto; border-radius: 10px; }
+.article-content .tutorial-section { display: grid; align-items: center; gap: 16px; margin-block: 16px; padding: 14px; border: 1px solid var(--tile-border); border-radius: 14px; background: var(--tile-background); }
+.article-content .tutorial-section :is(h2,p) { margin: 0 0 8px; }
+.article-content .article-video { aspect-ratio: 16 / 9; }
+.article-content :is(iframe,video) { width: 100%; height: 100%; border: 0; }
+.article-content :is(a[title="教程按钮"], .shared-apple-id-open) { display: inline-block; padding: 7px 15px; border-radius: 20px; background:#356fb4; color:white; text-decoration:none; }
+.article-unlock { margin: 16px 0; }
+.article-unlock input, .article-unlock button { box-sizing: border-box; padding: 8px; border: 1px solid var(--tile-border); border-radius: 8px; font: inherit; }
+.article-unlock button { background: var(--accent-tint); color: var(--accent-hover); }
+.article-content .tutorial-section .shared-apple-id-trigger { margin-block: 14px; text-align: center; }
+.shared-apple-id-open { border: 0; font: inherit; cursor: pointer; }
+.shared-apple-id-dialog {
+  box-sizing: border-box;
+  width: min(1200px, calc(100% - 24px));
+  max-height: min(620px, 82dvh);
+  padding: clamp(12px, 3vw, 20px);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--panel-radius);
+  background: var(--panel-background);
+  color: var(--text-color);
+  box-shadow: var(--panel-shadow);
+  overscroll-behavior: contain;
+}
+.shared-apple-id-dialog::backdrop { background: #19243666; }
+.shared-apple-id-dialog header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.article-content .shared-apple-id-dialog header h2 { margin: 0; font-size: 1.2rem; }
+[data-shared-apple-id-status]:empty { display: none; }
+.shared-apple-ids {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.shared-apple-ids:not([hidden]) { display: grid; }
+.shared-apple-ids > li {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--tile-border);
+  border-radius: 12px;
+  background: var(--tile-background);
+  font-size: .95rem;
+  overflow-wrap: anywhere;
+}
+.shared-apple-id dt { color: var(--secondary-text); font-size: .8rem; }
+.shared-apple-id dd { margin: 0 0 6px; }
+.shared-apple-id dd:last-child { margin-bottom: 0; }
+.shared-apple-id dl { margin: 0 0 10px; }
+.shared-apple-id-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.shared-apple-id-actions button,
+.shared-apple-id-dialog header button {
+  min-height: 44px;
+  padding-inline: 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: var(--accent-tint);
+  color: var(--accent-hover);
+  font: inherit;
+  cursor: pointer;
+}
+.shared-apple-id-actions button:disabled { opacity: .55; cursor: default; }
+@media (min-width: 680px) {
+  .article-content .tutorial-section:is([data-layout="text-image"],[data-layout="image-text"]) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .article-content .tutorial-section[data-layout="image-text"] img { order: -1; }
+}

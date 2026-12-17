@@ -1,0 +1,189 @@
+import { createServer } from 'node:http'
+import { createHash, randomBytes, createCipheriv, createDecipheriv } from 'node:crypto'
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname, extname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const admin = fileURLToPath(new URL('./', import.meta.url))
+const root = resolve(process.env.TUTORIAL_SITE_DIR || join(admin, '..'))
+const port = Number(process.env.PORT || 4178)
+const host = '127.0.0.1:' + port
+const token = randomBytes(32).toString('hex')
+const types = { '.html':'text/html; charset=utf-8', '.js':'text/javascript', '.css':'text/css', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp', '.gif':'image/gif', '.svg':'image/svg+xml', '.ico':'image/x-icon' }
+const platforms = new Set(['telegram', 'x', 'tiktok'])
+const encrypted = /(<script type="application\/octet-stream" id="encrypted-article" data-password-group="([^"]+)">\s*)([\w+/]+={0,2})(\s*<\/script>)/
+const hash = data => createHash('sha256').update(data).digest()
+const version = html => hash(html).toString('hex')
+const encode = text => text.replace(/[&<>"]/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' })[char])
+
+async function pages() {
+  const articles = await readdir(join(root, 'articles'), { withFileTypes: true })
+  return [
+    'index.html','navigation/index.html','services/index.html','contact/index.html','passwords/index.html','articles/index.html',
+    ...[...platforms].flatMap(platform => [platform+'/index.html',platform+'/tutorials/index.html']),
+    ...articles.filter(entry => entry.isDirectory() && /^[a-z\d-]+$/.test(entry.name)).map(entry => 'articles/'+entry.name+'/index.html'),
+  ]
+}
+
+async function replaceFile(file, data) {
+  const temp = file + '.' + randomBytes(8).toString('hex') + '.tmp'
+  try {
+    await writeFile(temp, data, { flag:'wx' })
+    await rename(temp, file)
+  } finally {
+    await rm(temp, { force:true })
+  }
+}
+
+async function body(request) {
+  const parts = []
+  let size = 0
+  for await (const part of request) {
+    size += part.length
+    if (size > 8 * 1024 * 1024) throw new Error('页面超过 8 MB')
+    parts.push(part)
+  }
+  return JSON.parse(Buffer.concat(parts))
+}
+
+async function keyFor(group) {
+  const { passwords } = JSON.parse(await readFile(join(root, 'daily-password.json'), 'utf8'))
+  if (typeof passwords?.[group] !== 'string') throw new Error('当前密码组缺少密码')
+  return hash(passwords[group])
+}
+
+function newTutorial(title, parent) {
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${title} · 857 教程助手</title>
+  <link rel="stylesheet" href="../../assets/site.css">
+  <link rel="stylesheet" href="../../assets/directory.css">
+  <script src="../../assets/site.js"></script>
+  <script src="../../assets/ui/browser-guide.js" defer></script>
+  <script src="../../assets/ui/contact-navigation.js" defer></script>
+  <script src="../../assets/ui/resource-navigation.js" defer></script>
+</head>
+<body data-page="directory">
+  <main class="account-guide page-guide directory-panel" aria-labelledby="directory-title">
+    <h1 id="directory-title">${title}</h1>
+    <article class="article-content"><p>请编辑教程正文。</p></article>
+    <a class="guide-back" href="${parent}">返回上一步</a>
+  </main>
+</body>
+</html>
+`
+}
+
+async function createTutorial(data) {
+  const { slug, platform } = data
+  const title = typeof data.title === 'string' ? data.title.trim() : ''
+  if (!title || title.length > 100 || typeof slug !== 'string' || !/^[a-z\d](?:[a-z\d-]{0,62})$/.test(slug) || !platforms.has(platform)) {
+    throw new Error('请填写标题、英文路径和所属平台')
+  }
+  const path = 'articles/' + slug + '/index.html'
+  const directory = dirname(join(root, path))
+  const indexFile = join(root, platform, 'tutorials/index.html')
+  const index = await readFile(indexFile, 'utf8')
+  const marker = '</ul>'
+  const listStart = index.indexOf('<ul class="tutorial-list">')
+  const listEnd = listStart < 0 ? -1 : index.indexOf(marker, listStart)
+  if (listEnd < 0) throw new Error('找不到平台教程列表')
+  const name = encode(title)
+  const item = `<li><a class="account-option" href="../../${path}">${name}</a></li>\n    `
+  await mkdir(directory)
+  try {
+    await writeFile(join(root, path), newTutorial(name, '../../'+platform+'/tutorials/index.html'), { flag:'wx' })
+    await replaceFile(indexFile, index.slice(0, listEnd) + item + index.slice(listEnd))
+  } catch (error) {
+    await rm(directory, { recursive:true, force:true })
+    throw error
+  }
+  return { path }
+}
+
+let mutations = Promise.resolve()
+const server = createServer(async (req, res) => {
+  const reply = (code, data, type = 'application/json; charset=utf-8') => {
+    res.writeHead(code, { 'Content-Type':type, 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff', 'Cross-Origin-Resource-Policy':'same-origin' })
+    res.end(type.startsWith('application/json') ? JSON.stringify(data) : data)
+  }
+  if (req.headers.host !== host) return reply(403, { error:'请通过本机管理地址访问' })
+  const url = new URL(req.url, 'http://' + host)
+  const isRead = req.method === 'GET'
+  try {
+    if (isRead && url.pathname === '/') {
+      const html = await readFile(join(admin, 'index.html'), 'utf8')
+      return reply(200, html.replace('__EDITOR_TOKEN__', token), types['.html'])
+    }
+    if (isRead && ['/editor.js','/style.css'].includes(url.pathname)) {
+      return reply(200, await readFile(join(admin, url.pathname.slice(1))), types[extname(url.pathname)])
+    }
+    if (isRead && (url.pathname === '/site/profile.png' || /^\/site\/(?:assets|images)\/(?:[\w.-]+\/)*[\w.-]+$/.test(url.pathname))) {
+      const type = types[extname(url.pathname)]
+      if (type && (type.startsWith('image/') || type === 'text/css')) {
+        res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'")
+        return reply(200, await readFile(join(root, url.pathname.slice(6))), type)
+      }
+    }
+    if (!url.pathname.startsWith('/api/') || req.headers['x-editor-token'] !== token) return reply(403, { error:'无法访问' })
+    if (!isRead && req.headers.origin !== 'http://' + host) return reply(403, { error:'请求来源无效' })
+
+    if (isRead && url.pathname === '/api/pages') {
+      const list = await Promise.all((await pages()).map(async path => {
+        const html = await readFile(join(root, path), 'utf8')
+        return { path, title: html.match(/<title>([^<]*)<\/title>/i)?.[1].split(' · ')[0] || path }
+      }))
+      return reply(200, list)
+    }
+
+    const path = url.searchParams.get('path')
+    if (url.pathname === '/api/page' && (await pages()).includes(path)) {
+      const file = join(root, path)
+      if (isRead) {
+        const html = await readFile(file, 'utf8')
+        const match = html.match(encrypted)
+        if (!match) return reply(200, { html, version:version(html) })
+        const data = Buffer.from(match[3], 'base64')
+        const decipher = createDecipheriv('aes-256-gcm', await keyFor(match[2]), data.subarray(0,12))
+        decipher.setAuthTag(data.subarray(-16))
+        const markdown = Buffer.concat([decipher.update(data.subarray(12,-16)),decipher.final()]).toString('utf8')
+        return reply(200, { markdown, version:version(html) })
+      }
+      if (req.method === 'PUT') {
+        const data = await body(req)
+        const save = mutations.then(async () => {
+          const html = await readFile(file, 'utf8')
+          if (version(html) !== data.version) throw new Error('页面已被其他操作修改，请重新打开')
+          const match = html.match(encrypted)
+          let next = data.html
+          if (match) {
+            if (typeof data.markdown !== 'string') throw new Error('请输入加密教程的正文')
+            const iv = randomBytes(12)
+            const cipher = createCipheriv('aes-256-gcm', await keyFor(match[2]), iv)
+            const payload = Buffer.concat([iv, cipher.update(data.markdown), cipher.final(), cipher.getAuthTag()]).toString('base64')
+            next = html.replace(encrypted, (_, open, _group, _payload, close) => open+payload+close)
+          }
+          if (typeof next !== 'string' || !/^<!doctype html>/i.test(next) || !/<\/html>\s*$/i.test(next)) throw new Error('请输入完整的 HTML 页面')
+          await replaceFile(file, next)
+          return { version:version(next) }
+        })
+        mutations = save.catch(() => {})
+        return reply(200, await save)
+      }
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/tutorial') {
+      const data = await body(req)
+      const create = mutations.then(() => createTutorial(data))
+      mutations = create.catch(() => {})
+      return reply(201, await create)
+    }
+    return reply(404, { error:'页面不存在' })
+  } catch (error) {
+    return reply(400, { error:error.code === 'EEXIST' ? '这个教程路径已存在' : error.code ? '无法读取或写入页面文件' : error.message })
+  }
+})
+server.listen(port, '127.0.0.1', () => console.log('教程助手后台 http://' + host + '/'))

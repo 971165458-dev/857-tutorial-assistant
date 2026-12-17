@@ -1,0 +1,427 @@
+const byId = id => document.getElementById(id);
+const pages = byId('pages');
+const search = byId('search');
+const preview = byId('preview');
+const source = byId('source');
+const status = byId('status');
+const dialog = byId('create');
+const cardEditor = byId('card-editor');
+const guideEditor = byId('guide-editor');
+const guideActions = byId('guide-actions');
+const removeGuide = byId('remove-guide-option');
+const token = document.querySelector('[name="editor-token"]').content;
+let active = null;
+let selected = null;
+let visual = true;
+let dirty = false;
+let visualDirty = false;
+
+function guideList() {
+  return preview.contentDocument?.querySelector('body[data-page="device"] main > .account-options, body[data-page="tutorials"] main > .tutorial-list');
+}
+
+function guideOption(element) {
+  const option = element?.closest('.account-option');
+  return option && guideList()?.contains(option) ? option : null;
+}
+
+function selectElement(element) {
+  finishTextEdit();
+  selected?.removeAttribute('data-admin-selected');
+  selected = element;
+  if (selected) selected.dataset.adminSelected = '';
+  removeGuide.disabled = !guideOption(selected);
+}
+
+async function api(url, method = 'GET', data) {
+  const response = await fetch(url, {
+    method,
+    headers: { 'x-editor-token': token, 'content-type': 'application/json' },
+    body: data === undefined ? undefined : JSON.stringify(data),
+  });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error);
+  return payload;
+}
+
+async function loadPages() {
+  const list = await api('/api/pages');
+  const parser = new DOMParser();
+  const groups = { '教程文章': [], '引导与列表': [], '站点页面': [] };
+  for (const { title, path } of list) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'page-link';
+    button.dataset.path = path;
+    button.textContent = parser.parseFromString(title, 'text/html').body.textContent;
+    const group = /^articles\/[^/]+\//.test(path) ? '教程文章' :
+      /^(telegram|x|tiktok)\//.test(path) ? '引导与列表' : '站点页面';
+    groups[group].push(button);
+  }
+  pages.replaceChildren(...Object.entries(groups).map(([name, buttons]) => {
+    const section = document.createElement('section');
+    section.className = 'page-group';
+    const heading = document.createElement('h2');
+    heading.textContent = name;
+    section.append(heading, ...buttons);
+    return section;
+  }));
+  filterPages();
+}
+
+function filterPages() {
+  const query = search.value.trim().toLowerCase();
+  for (const group of pages.children) {
+    for (const button of group.querySelectorAll('button')) {
+      button.hidden = ![button.textContent, button.dataset.path].some(text => text.toLowerCase().includes(query));
+    }
+    group.hidden = !group.querySelector('button:not([hidden])');
+  }
+}
+search.addEventListener('input', filterPages);
+
+function markDirty() {
+  dirty = true;
+  if (visual) visualDirty = true;
+  byId('save').disabled = false;
+  status.textContent = '有未保存的修改';
+}
+
+function finishTextEdit() {
+  selected?.removeAttribute('contenteditable');
+  selected?.querySelector('.account-name[contenteditable="true"]')?.removeAttribute('contenteditable');
+}
+
+function capture() {
+  if (!visualDirty) return;
+  finishTextEdit();
+  const documentCopy = preview.contentDocument.documentElement.cloneNode(true);
+  for (const marker of documentCopy.querySelectorAll('[data-admin-preview], [data-admin-selected]')) {
+    if (marker.hasAttribute('data-admin-preview')) marker.remove();
+    else marker.removeAttribute('data-admin-selected');
+  }
+  source.value = '<!doctype html>\n' + documentCopy.outerHTML + '\n';
+  visualDirty = false;
+}
+
+function render() {
+  const doc = new DOMParser().parseFromString(source.value, 'text/html');
+  const base = doc.createElement('base');
+  base.dataset.adminPreview = '';
+  base.href = new URL('/site/' + active.path, location.href).href;
+  const policy = doc.createElement('meta');
+  policy.dataset.adminPreview = '';
+  policy.httpEquiv = 'Content-Security-Policy';
+  policy.content = "default-src 'none'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; base-uri 'self'; form-action 'none'";
+  const style = doc.createElement('style');
+  style.dataset.adminPreview = '';
+  style.textContent = '.page-guide {animation:none !important} [data-admin-selected] {outline:2px solid #2471be; outline-offset:2px}';
+  doc.head.prepend(policy, base, style);
+  selected = null;
+  cardEditor.hidden = true;
+  guideEditor.hidden = true;
+  guideActions.hidden = true;
+  removeGuide.disabled = true;
+  byId('edit').disabled = true;
+  byId('selection').textContent = '点击预览中的文字进行选择';
+  preview.srcdoc = '<!doctype html>' + doc.documentElement.outerHTML;
+}
+
+function showMode() {
+  source.hidden = visual;
+  byId('stage').hidden = !visual;
+  byId('toolbar').hidden = !visual;
+  if (!visual) cardEditor.hidden = true;
+  if (!visual) {
+    guideActions.hidden = true;
+    guideEditor.hidden = true;
+  }
+  byId('mode').textContent = visual ? 'HTML 源码' : '可视化编辑';
+  if (visual) render();
+}
+
+async function openPage(path) {
+  const page = await api('/api/page?path=' + encodeURIComponent(path));
+  active = { path, version:page.version, encrypted:page.markdown !== undefined };
+  pages.querySelector('[aria-current]')?.removeAttribute('aria-current');
+  const item = pages.querySelector(`[data-path="${CSS.escape(path)}"]`);
+  item?.setAttribute('aria-current', 'page');
+  byId('title').textContent = item?.textContent ?? path;
+  source.value = active.encrypted ? page.markdown : page.html;
+  visual = !active.encrypted;
+  dirty = false;
+  visualDirty = false;
+  byId('mode').disabled = active.encrypted;
+  byId('save').disabled = true;
+  showMode();
+  status.textContent = active.encrypted ? '加密正文 · 保存时重新加密' : '本机编辑';
+}
+
+preview.addEventListener('load', () => {
+  const doc = preview.contentDocument;
+  guideActions.hidden = !visual || !guideList();
+  doc.addEventListener('input', markDirty);
+  doc.addEventListener('click', event => {
+    if (event.target.closest('a, button')) event.preventDefault();
+    if (event.target.isContentEditable && selected?.contains(event.target)) return;
+    const card = event.target.closest('a.directory-card');
+    const next = card ?? guideOption(event.target) ?? event.target.closest('h1, h2, h3, h4, p, li, blockquote, a, figcaption, button');
+    if (!next) return;
+    selectElement(next);
+    byId('edit').disabled = Boolean(card);
+    cardEditor.hidden = !card;
+    const heading = card?.querySelector('h2, h3');
+    if (card) {
+      cardEditor.reset();
+      cardEditor.elements.name.value = heading?.textContent.trim() ?? '';
+      cardEditor.elements.link.value = card.getAttribute('href') ?? '';
+      cardEditor.elements.image.value = card.querySelector('img')?.getAttribute('src') ?? '';
+      byId('card-error').textContent = '';
+    }
+    const label = (heading ?? next).textContent.trim().replace(/\s+/g, ' ');
+    byId('selection').textContent = '已选中：' + (label.length > 26 ? label.slice(0, 26) + '…' : label || '空内容');
+  });
+});
+
+function isWebAddress(value) {
+  return URL.canParse(value, location.href) &&
+    ['http:', 'https:'].includes(new URL(value, location.href).protocol);
+}
+
+byId('add-guide-option').addEventListener('click', () => {
+  guideEditor.reset();
+  byId('guide-error').textContent = '';
+  guideEditor.hidden = false;
+  guideEditor.elements.name.focus();
+});
+byId('cancel-guide-option').addEventListener('click', () => {
+  guideEditor.hidden = true;
+  byId('add-guide-option').focus();
+});
+guideEditor.addEventListener('submit', event => {
+  event.preventDefault();
+  const list = guideList();
+  if (!list) return;
+  const name = guideEditor.elements.name.value.trim();
+  const link = guideEditor.elements.link.value.trim();
+  if (!name || !link || !isWebAddress(link)) {
+    byId('guide-error').textContent = '请填写按钮名称以及网页链接或相对路径。';
+    return;
+  }
+  const doc = list.ownerDocument;
+  const option = doc.createElement('a');
+  option.className = 'account-option';
+  option.setAttribute('href', link);
+  if (list.matches('ul')) {
+    const item = doc.createElement('li');
+    option.textContent = name;
+    item.append(option);
+    list.append(item);
+  } else {
+    const label = doc.createElement('span');
+    label.className = 'account-name';
+    label.textContent = name;
+    option.append(label);
+    list.append(option);
+  }
+  selectElement(option);
+  cardEditor.hidden = true;
+  byId('edit').disabled = false;
+  byId('selection').textContent = '已选中：' + name;
+  guideEditor.hidden = true;
+  option.scrollIntoView({ block:'nearest' });
+  byId('add-guide-option').focus({ preventScroll:true });
+  markDirty();
+});
+removeGuide.addEventListener('click', () => {
+  const option = guideOption(selected);
+  if (!option) return;
+  selectElement(null);
+  const item = option.closest('li');
+  if (item?.parentElement === guideList()) item.remove();
+  else option.remove();
+  byId('edit').disabled = true;
+  byId('selection').textContent = '选择预览中的内容或按钮';
+  byId('add-guide-option').focus();
+  markDirty();
+});
+
+cardEditor.addEventListener('submit', async event => {
+  event.preventDefault();
+  const card = selected;
+  if (!card?.matches('a.directory-card')) return;
+  const { name, link, image, file } = Object.fromEntries(new FormData(cardEditor));
+  const title = name.trim();
+  const href = link.trim();
+  let src = image.trim();
+  const error = byId('card-error');
+  error.textContent = '';
+  if (!title || !href || !isWebAddress(href)) {
+    error.textContent = '请填写名称以及网页链接或相对路径。';
+    return;
+  }
+  if (file.size) {
+    if (file.size > 1024 * 1024 || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
+      error.textContent = '请上传 1 MB 以内的 PNG、JPEG、WebP 或 GIF 图片。';
+      return;
+    }
+    try {
+      const reader = new FileReader();
+      src = await new Promise((resolve, reject) => {
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    } catch {
+      if (card === selected) error.textContent = '无法读取图片，请重试。';
+      return;
+    }
+  }
+  if (card !== selected || !visual || cardEditor.hidden) return;
+  if (src && !isWebAddress(src) && !/^data:image\/(?:png|jpeg|webp|gif);base64,[a-z\d+/]+=*$/i.test(src)) {
+    error.textContent = '请填写图片网址或相对路径，或直接上传图片。';
+    return;
+  }
+  let heading = card.querySelector('h2, h3');
+  if (!heading) {
+    heading = card.ownerDocument.createElement('h3');
+    (card.querySelector('.directory-card-heading') ?? card).append(heading);
+  }
+  heading.textContent = title;
+  card.setAttribute('href', href);
+  let picture = card.querySelector('img');
+  if (src) {
+    if (!picture) {
+      picture = card.ownerDocument.createElement('img');
+      picture.alt = '';
+      picture.loading = 'lazy';
+      (card.querySelector('.directory-card-heading') ?? card).prepend(picture);
+    }
+    if (picture.hasAttribute('srcset') && picture.getAttribute('src') !== src) picture.removeAttribute('srcset');
+    picture.setAttribute('src', src);
+  } else {
+    picture?.remove();
+  }
+  cardEditor.elements.image.value = src;
+  cardEditor.elements.file.value = '';
+  byId('selection').textContent = '已选中：' + title;
+  markDirty();
+});
+
+byId('edit').addEventListener('click', () => {
+  if (!selected) return;
+  const text = selected.querySelector('.account-name') ?? selected;
+  text.contentEditable = 'true';
+  text.focus();
+});
+
+byId('toolbar').addEventListener('click', event => {
+  const view = event.target.dataset.view;
+  if (view) {
+    byId('stage').dataset.view = view;
+    for (const button of byId('toolbar').querySelectorAll('[data-view]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.view === view));
+    }
+    return;
+  }
+  const tag = event.target.dataset.element;
+  if (!tag || !active) return;
+  const doc = preview.contentDocument;
+  const block = doc.createElement(tag === 'button' ? 'a' : tag);
+  if (['a','button','img'].includes(tag)) {
+    const address = prompt(tag === 'img' ? '图片网址或相对路径' : '超链接地址');
+    if (!address?.trim()) return;
+    if (!isWebAddress(address.trim())) {
+      status.textContent = '请输入网页链接或相对路径';
+      return;
+    }
+    if (tag === 'img') {
+      block.setAttribute('src', address.trim());
+      block.alt = prompt('图片说明') || '';
+    } else {
+      block.setAttribute('href', address.trim());
+      block.textContent = prompt('链接文字') || (tag === 'button' ? '立即下载' : '查看链接');
+      if (tag === 'button') block.title = '教程按钮';
+    }
+  } else if (tag === 'section') {
+    block.className = 'tutorial-section';
+    block.append(doc.createElement('h2'), doc.createElement('p'));
+    block.firstElementChild.textContent = '板块标题';
+    block.lastElementChild.textContent = '编辑板块内容';
+  } else if (tag !== 'hr') {
+    block.textContent = tag === 'h2' ? '新标题' : '编辑正文';
+  }
+  const parent = doc.querySelector('.article-content, main') ?? doc.body;
+  const article = parent.querySelector('.article-content') ?? parent;
+  finishTextEdit();
+  article.insertBefore(block, article.querySelector(':scope > .guide-back'));
+  block.scrollIntoView({ block:'nearest' });
+  markDirty();
+});
+
+source.addEventListener('input', markDirty);
+byId('mode').addEventListener('click', () => {
+  capture();
+  visual = !visual;
+  showMode();
+});
+pages.addEventListener('click', async event => {
+  const path = event.target.closest('[data-path]')?.dataset.path;
+  if (!path || path === active?.path || (dirty && !confirm('放弃尚未保存的修改？'))) return;
+  try { await openPage(path); }
+  catch (error) { status.textContent = error.message; }
+});
+
+byId('save').addEventListener('click', async () => {
+  capture();
+  const save = byId('save');
+  save.disabled = true;
+  try {
+    const revision = source.value;
+    const current = active;
+    const data = { version:current.version, [current.encrypted ? 'markdown' : 'html']:revision };
+    const result = await api('/api/page?path=' + encodeURIComponent(current.path), 'PUT', data);
+    if (active !== current) return;
+    active.version = result.version;
+    dirty = visualDirty || source.value !== revision;
+    save.disabled = !dirty;
+    status.textContent = dirty ? '已保存先前版本，还有新修改未保存' : '已保存到本机工作区';
+  } catch (error) {
+    save.disabled = false;
+    status.textContent = error.message;
+  }
+});
+
+byId('new').addEventListener('click', () => {
+  if (dirty && !confirm('放弃尚未保存的修改？')) return;
+  byId('create-status').textContent = '';
+  dialog.showModal();
+});
+byId('cancel').addEventListener('click', () => dialog.close());
+byId('create-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = event.submitter;
+  button.disabled = true;
+  try {
+    const data = Object.fromEntries(new FormData(form));
+    const result = await api('/api/tutorial', 'POST', data);
+    search.value = '';
+    await loadPages();
+    await openPage(result.path);
+    form.reset();
+    dialog.close();
+    status.textContent = '教程已创建并加入平台列表';
+  } catch (error) {
+    byId('create-status').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+window.addEventListener('beforeunload', event => {
+  if (dirty) event.preventDefault();
+});
+
+loadPages().then(() => openPage('articles/ash7/index.html')).catch(error => {
+  status.textContent = error.message;
+});
