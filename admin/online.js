@@ -22,7 +22,7 @@
       body:data ? JSON.stringify(data) : undefined,
     });
     if (response.status === 404 && allowMissing) return null;
-    if ([401,403,404,422].includes(response.status) && denied) {
+    if ([400,401,403,404,409,422].includes(response.status) && denied) {
       throw new Error(denied + '（GitHub ' + response.status + '）');
     }
     if (response.status === 401 || response.status === 403) {
@@ -109,20 +109,33 @@
   }
 
   async function commit(files, revision, headline) {
-    const result = await request('graphql', {method:'POST', data:{
-      query:'mutation Save($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid url } } }',
-      variables:{input:{
-        branch:{repositoryNameWithOwner:repository,refName:'refs/heads/main'},
-        expectedHeadOid:revision,
-        message:{headline},
-        fileChanges:{additions:Object.entries(files).map(([path, value]) => ({
-          path, contents:base64(text.encode(value)),
-        }))},
-      }},
-    }});
-    const saved = result.data?.createCommitOnBranch?.commit;
-    if (!saved?.oid) throw new Error('提交失败。请检查仓库写入权限，或重新打开页面检查是否有新版本。');
-    return saved;
+    const parent = await request(repo + '/git/commits/' + revision);
+    const tree = await request(repo + '/git/trees', {
+      method:'POST',
+      data:{
+        base_tree:parent.tree.sha,
+        tree:Object.entries(files).map(([path, content]) => ({path,content,mode:'100644',type:'blob'})),
+      },
+      denied:'GitHub 拒绝写入教程文件。请检查 App 的 Contents 写入权限',
+    });
+    const saved = await request(repo + '/git/commits', {
+      method:'POST',
+      data:{message:headline, tree:tree.sha, parents:[revision]},
+      denied:'GitHub 拒绝创建提交',
+    });
+    try {
+      await request(repo + '/git/refs/heads/main', {
+        method:'PATCH',
+        data:{sha:saved.sha, force:false},
+        denied:'GitHub 拒绝更新 main 分支。请检查分支规则是否允许该 App 写入',
+      });
+    } catch (error) {
+      const latest = await head().catch(() => null);
+      if (latest === saved.sha) return {oid:saved.sha, url:saved.html_url};
+      if (latest && latest !== revision) throw new Error('提交期间 main 分支有更新，请保留草稿后重试。');
+      throw error;
+    }
+    return {oid:saved.sha, url:saved.html_url};
   }
 
   async function listPages() {
