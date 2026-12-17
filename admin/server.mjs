@@ -151,6 +151,9 @@ const server = createServer(async (req, res) => {
     if (isRead && ['/editor.js','/online.js','/style.css'].includes(url.pathname)) {
       return reply(200, await readFile(join(admin, url.pathname.slice(1))), types[extname(url.pathname)])
     }
+    if (isRead && url.pathname === '/assets/vendor/marked.umd.js') {
+      return reply(200, await readFile(join(root, 'assets/vendor/marked.umd.js')), types['.js'])
+    }
     if (isRead && (url.pathname === '/site/profile.png' || /^\/site\/(?:assets|images)\/(?:[\w.-]+\/)*[\w.-]+$/.test(url.pathname))) {
       const type = types[extname(url.pathname)]
       if (type && (type.startsWith('image/') || type === 'text/css')) {
@@ -181,7 +184,7 @@ const server = createServer(async (req, res) => {
         const decipher = createDecipheriv('aes-256-gcm', await keyFor(match[2], head), data.subarray(0,12))
         decipher.setAuthTag(data.subarray(-16))
         const markdown = Buffer.concat([decipher.update(data.subarray(12,-16)),decipher.final()]).toString('utf8')
-        return reply(200, { markdown, version:version(html) })
+        return reply(200, { html, markdown, version:version(html) })
       }
       if (req.method === 'PUT') {
         const data = await body(req)

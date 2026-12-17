@@ -158,7 +158,7 @@
       if (!locked) return {html,version:currentVersion};
       const payload = bytes(locked[3]);
       const plain = await crypto.subtle.decrypt({name:'AES-GCM',iv:payload.slice(0,12)},await key(locked[2],revision),payload.slice(12));
-      return {markdown:decode.decode(plain),version:currentVersion};
+      return {html,markdown:decode.decode(plain),version:currentVersion};
     }
 
     if (currentVersion !== data.version) throw new Error('仓库里的页面已有新版本。请保留草稿后重新打开页面。');

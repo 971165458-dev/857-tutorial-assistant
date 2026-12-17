@@ -43,6 +43,7 @@
       }
       if (tag === 'img' || tag === 'iframe') node.loading = 'lazy';
       if (tag === 'img') node.alt = child.getAttribute('alt') ?? '';
+      if (tag === 'a' && child.title === '教程按钮') node.title = child.title;
       if (tag === 'iframe') {
         if (!node.hasAttribute('src')) continue;
         node.title = '视频';

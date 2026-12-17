@@ -104,12 +104,34 @@ function capture() {
     if (marker.hasAttribute('data-admin-preview')) marker.remove();
     else marker.removeAttribute('data-admin-selected');
   }
-  source.value = '<!doctype html>\n' + documentCopy.outerHTML + '\n';
+  if (active.encrypted) {
+    const article = documentCopy.querySelector('[data-article-content]');
+    for (const image of article.querySelectorAll('[data-preview-src]')) {
+      image.setAttribute('src', image.dataset.previewSrc);
+      delete image.dataset.previewSrc;
+    }
+    source.value = article.innerHTML.trim() + '\n';
+  } else {
+    source.value = '<!doctype html>\n' + documentCopy.outerHTML + '\n';
+  }
   visualDirty = false;
 }
 
 function render() {
-  const doc = new DOMParser().parseFromString(source.value, 'text/html');
+  const doc = new DOMParser().parseFromString(active.encrypted ? active.html : source.value, 'text/html');
+  if (active.encrypted) {
+    const article = doc.querySelector('[data-article-content]');
+    const rendered = doc.createElement('template');
+    rendered.innerHTML = marked.parse(source.value);
+    article.replaceChildren(rendered.content);
+    article.hidden = false;
+    doc.querySelector('[data-unlock]')?.remove();
+    const site = new URL(online ? '../' : '/site/', location.href);
+    for (const image of article.querySelectorAll('img[src^="/"]:not([src^="//"])')) {
+      image.dataset.previewSrc = image.getAttribute('src');
+      image.src = new URL(image.dataset.previewSrc.slice(1), site).href;
+    }
+  }
   const base = doc.createElement('base');
   base.dataset.adminPreview = '';
   base.href = new URL((online ? '../' : '/site/') + active.path, location.href).href;
@@ -140,23 +162,23 @@ function showMode() {
     guideActions.hidden = true;
     guideEditor.hidden = true;
   }
-  byId('mode').textContent = visual ? 'HTML 源码' : '可视化编辑';
+  byId('mode').textContent = visual ? (active.encrypted ? '正文源码' : 'HTML 源码') : '可视化编辑';
   if (visual) render();
 }
 
 async function openPage(path) {
   status.textContent = autoPublish ? '正在读取仓库页面…' : '正在打开页面…';
   const page = await api('/api/page?path=' + encodeURIComponent(path));
-  active = { path, version:page.version, encrypted:page.markdown !== undefined };
+  active = { path, version:page.version, encrypted:page.markdown !== undefined, html:page.html };
   pages.querySelector('[aria-current]')?.removeAttribute('aria-current');
   const item = pages.querySelector(`[data-path="${CSS.escape(path)}"]`);
   item?.setAttribute('aria-current', 'page');
   byId('title').textContent = item?.textContent ?? path;
   source.value = active.encrypted ? page.markdown : page.html;
-  visual = !active.encrypted;
+  visual = true;
   dirty = false;
   visualDirty = false;
-  byId('mode').disabled = active.encrypted;
+  byId('mode').disabled = false;
   byId('save').disabled = true;
   showMode();
   commitLink.hidden = true;
@@ -179,6 +201,7 @@ preview.addEventListener('load', () => {
   doc.addEventListener('input', markDirty);
   doc.addEventListener('click', event => {
     if (event.target.closest('a, button')) event.preventDefault();
+    if (active?.encrypted && !event.target.closest('[data-article-content]')) return;
     if (event.target.isContentEditable && selected?.contains(event.target)) return;
     const card = event.target.closest('a.directory-card');
     const next = card ?? guideOption(event.target) ?? event.target.closest('h1, h2, h3, h4, p, li, blockquote, a, figcaption, button');
@@ -347,15 +370,25 @@ byId('toolbar').addEventListener('click', event => {
   if (['a','button','img'].includes(tag)) {
     const address = prompt(tag === 'img' ? '图片网址或相对路径' : '超链接地址');
     if (!address?.trim()) return;
-    if (!isWebAddress(address.trim())) {
+    let target = address.trim();
+    if (!isWebAddress(target)) {
       status.textContent = '请输入网页链接或相对路径';
       return;
     }
+    if (active.encrypted && !/^(?:https?:|\/|#)/i.test(target)) {
+      const site = new URL(online ? '../' : '/site/', location.href);
+      const resolved = new URL(target, doc.baseURI);
+      if (!resolved.href.startsWith(site.href)) {
+        status.textContent = '请输入站内路径或完整的网页链接';
+        return;
+      }
+      target = '/' + resolved.href.slice(site.href.length);
+    }
     if (tag === 'img') {
-      block.setAttribute('src', address.trim());
+      block.setAttribute('src', target);
       block.alt = prompt('图片说明') || '';
     } else {
-      block.setAttribute('href', address.trim());
+      block.setAttribute('href', target);
       block.textContent = prompt('链接文字') || (tag === 'button' ? '立即下载' : '查看链接');
       if (tag === 'button') block.title = '教程按钮';
     }
@@ -367,8 +400,7 @@ byId('toolbar').addEventListener('click', event => {
   } else if (tag !== 'hr') {
     block.textContent = tag === 'h2' ? '新标题' : '编辑正文';
   }
-  const parent = doc.querySelector('.article-content, main') ?? doc.body;
-  const article = parent.querySelector('.article-content') ?? parent;
+  const article = doc.querySelector('.article-content') ?? doc.querySelector('main') ?? doc.body;
   finishTextEdit();
   article.insertBefore(block, article.querySelector(':scope > .guide-back'));
   block.scrollIntoView({ block:'nearest' });
