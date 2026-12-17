@@ -18,6 +18,20 @@ let selected = null;
 let visual = true;
 let dirty = false;
 let visualDirty = false;
+let opening = 0;
+let pending = 0;
+let submitting = false;
+const submitChanges = byId('submit-changes');
+submitChanges.hidden = !online;
+if (online) {
+  byId('save').classList.remove('primary');
+  byId('save').textContent = '保留草稿';
+}
+
+function updateSubmit() {
+  submitChanges.textContent = pending ? '提交到 GitHub（' + pending + '）' : '提交到 GitHub';
+  submitChanges.disabled = submitting || (!pending && !dirty);
+}
 
 function guideList() {
   return preview.contentDocument?.querySelector('body[data-page="device"] main > .account-options, body[data-page="tutorials"] main > .tutorial-list');
@@ -48,8 +62,8 @@ async function api(url, method = 'GET', data) {
   return payload;
 }
 
-async function loadPages() {
-  const list = await api('/api/pages');
+async function loadPages(refresh = false) {
+  const list = await api(refresh ? '/api/pages?refresh=1' : '/api/pages');
   const parser = new DOMParser();
   const groups = { '教程文章': [], '引导与列表': [], '站点页面': [] };
   for (const { title, path } of list) {
@@ -89,6 +103,7 @@ function markDirty() {
   if (visual) visualDirty = true;
   byId('save').disabled = false;
   status.textContent = '有未保存的修改';
+  updateSubmit();
 }
 
 function finishTextEdit() {
@@ -167,8 +182,16 @@ function showMode() {
 }
 
 async function openPage(path) {
-  status.textContent = autoPublish ? '正在读取仓库页面…' : '正在打开页面…';
-  const page = await api('/api/page?path=' + encodeURIComponent(path));
+  const request = ++opening;
+  status.textContent = '正在打开页面…';
+  let page;
+  try {
+    page = await api('/api/page?path=' + encodeURIComponent(path));
+  } catch (error) {
+    if (request === opening) throw error;
+    return;
+  }
+  if (request !== opening) return;
   active = { path, version:page.version, encrypted:page.markdown !== undefined, html:page.html };
   pages.querySelector('[aria-current]')?.removeAttribute('aria-current');
   const item = pages.querySelector(`[data-path="${CSS.escape(path)}"]`);
@@ -180,9 +203,11 @@ async function openPage(path) {
   visualDirty = false;
   byId('mode').disabled = false;
   byId('save').disabled = true;
+  updateSubmit();
   showMode();
   commitLink.hidden = true;
-  status.textContent = active.encrypted ? '加密正文 · 保存时重新加密' : autoPublish ? '保存后推送到 GitHub' : '本机编辑';
+  status.textContent = online ? (pending ? '草稿已保留，等待统一提交' : '编辑保留在当前页面') :
+    active.encrypted ? '加密正文 · 保存时重新加密' : autoPublish ? '保存后推送到 GitHub' : '本机编辑';
 }
 
 function showSaved(result, localMessage) {
@@ -415,12 +440,36 @@ byId('mode').addEventListener('click', () => {
 });
 pages.addEventListener('click', async event => {
   const path = event.target.closest('[data-path]')?.dataset.path;
-  if (!path || path === active?.path || (dirty && !confirm('放弃尚未保存的修改？'))) return;
-  try { await openPage(path); }
+  if (!path || path === active?.path || submitting || (!online && dirty && !confirm('放弃尚未保存的修改？'))) return;
+  try {
+    if (online && dirty) await saveDraft();
+    await openPage(path);
+  }
   catch (error) { status.textContent = error.message; }
 });
 
+async function saveDraft() {
+  capture();
+  const current = active;
+  const revision = source.value;
+  const data = {version:current.version,[current.encrypted ? 'markdown' : 'html']:revision};
+  const result = await api('/api/page?path=' + encodeURIComponent(current.path), 'PUT', data);
+  pending = result.pending;
+  if (active === current) {
+    current.version = result.version;
+    dirty = visualDirty || source.value !== revision;
+    byId('save').disabled = !dirty;
+    status.textContent = dirty ? '已保留之前的草稿，还有新修改' : '草稿已保留，等待统一提交';
+  }
+  updateSubmit();
+}
+
 byId('save').addEventListener('click', async () => {
+  if (online) {
+    try { await saveDraft(); }
+    catch (error) { status.textContent = error.message; }
+    return;
+  }
   capture();
   const save = byId('save');
   save.disabled = true;
@@ -443,8 +492,14 @@ byId('save').addEventListener('click', async () => {
   }
 });
 
-byId('new').addEventListener('click', () => {
-  if (dirty && !confirm('放弃尚未保存的修改？')) return;
+byId('new').addEventListener('click', async () => {
+  if (submitting || (!online && dirty && !confirm('放弃尚未保存的修改？'))) return;
+  try {
+    if (online && dirty) await saveDraft();
+  } catch (error) {
+    status.textContent = error.message;
+    return;
+  }
   byId('create-status').textContent = '';
   dialog.showModal();
 });
@@ -457,12 +512,13 @@ byId('create-form').addEventListener('submit', async event => {
   try {
     const data = Object.fromEntries(new FormData(form));
     const result = await api('/api/tutorial', 'POST', data);
+    if (online) pending = result.pending;
     search.value = '';
     await loadPages();
     await openPage(result.path);
     form.reset();
     dialog.close();
-    showSaved(result, '教程已创建并加入平台列表');
+    showSaved(result, online ? '新教程已加入草稿，提交后发布' : '教程已创建并加入平台列表');
   } catch (error) {
     byId('create-status').textContent = error.message;
   } finally {
@@ -470,7 +526,42 @@ byId('create-form').addEventListener('submit', async event => {
   }
 });
 window.addEventListener('beforeunload', event => {
-  if (dirty) event.preventDefault();
+  if (dirty || pending) event.preventDefault();
+});
+
+submitChanges.addEventListener('click', async () => {
+  if (submitting) return;
+  submitting = true;
+  const workspace = document.querySelector('.workspace');
+  const sidebar = document.querySelector('.sidebar');
+  workspace.inert = sidebar.inert = true;
+  byId('mode').disabled = byId('save').disabled = true;
+  updateSubmit();
+  let result;
+  try {
+    const path = active?.path ?? 'articles/ash7/index.html';
+    if (dirty) await saveDraft();
+    status.textContent = '正在提交全部草稿…';
+    result = await api('/api/submit', 'POST');
+    pending = result.pending;
+    await loadPages(true);
+    const button = pages.querySelector(`[data-path="${CSS.escape(path)}"]`);
+    await openPage(button ? path : 'articles/ash7/index.html');
+    showSaved(result, '全部草稿已提交');
+  } catch (error) {
+    if (result?.commit) {
+      showSaved(result, '');
+      status.textContent = '已提交到 GitHub，页面列表刷新失败';
+    } else {
+      status.textContent = error.message;
+    }
+  } finally {
+    workspace.inert = sidebar.inert = false;
+    submitting = false;
+    byId('mode').disabled = !active;
+    byId('save').disabled = !dirty;
+    updateSubmit();
+  }
 });
 
 async function start() {

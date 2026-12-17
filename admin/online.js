@@ -10,6 +10,8 @@
   let signingKey;
   let access;
   let fetchingAccess;
+  let snapshot;
+  const drafts = new Map();
 
   async function request(route, {method = 'GET', raw = false, data, allowMissing = false, authorization, denied} = {}) {
     const response = await fetch(github + route, {
@@ -35,6 +37,27 @@
   const head = async () => (await request(repo + '/git/ref/heads/main')).object.sha;
   const read = (path, revision, allowMissing = false) =>
     request(repo + '/contents/' + path.split('/').map(encodeURIComponent).join('/') + '?ref=' + revision, {raw:true, allowMissing});
+  function useRevision(revision) {
+    if (snapshot?.revision !== revision) snapshot = {revision, files:new Map(), paths:null};
+    return snapshot;
+  }
+
+  function cachedRead(path, current) {
+    if (!current.files.has(path)) {
+      const pending = read(path, current.revision).catch(error => {
+        current.files.delete(path);
+        throw error;
+      });
+      current.files.set(path, pending);
+    }
+    return current.files.get(path);
+  }
+
+  function rememberCommit(files, parent, revision) {
+    const previous = snapshot?.revision === parent ? snapshot.files : [];
+    snapshot = {revision, files:new Map(previous), paths:null};
+    for (const [path, content] of Object.entries(files)) snapshot.files.set(path, Promise.resolve(content));
+  }
   const bytes = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
   function base64(value) {
     let buffer = '';
@@ -102,8 +125,8 @@
   const hash = value => crypto.subtle.digest('SHA-256', text.encode(value));
   const version = async value =>
     Array.from(new Uint8Array(await hash(value)), byte => byte.toString(16).padStart(2,'0')).join('');
-  async function key(group, revision) {
-    const {passwords} = JSON.parse(await read('daily-password.json', revision));
+  async function key(group, current) {
+    const {passwords} = JSON.parse(await cachedRead('daily-password.json', current));
     if (typeof passwords?.[group] !== 'string') throw new Error('当前密码组缺少密码。');
     return crypto.subtle.importKey('raw',await hash(passwords[group]),'AES-GCM',false,['encrypt','decrypt']);
   }
@@ -131,49 +154,76 @@
       });
     } catch (error) {
       const latest = await head().catch(() => null);
-      if (latest === saved.sha) return {oid:saved.sha, url:saved.html_url};
-      if (latest && latest !== revision) throw new Error('提交期间 main 分支有更新，请保留草稿后重试。');
-      throw error;
+      if (latest !== saved.sha) {
+        if (latest && latest !== revision) throw new Error('提交期间 main 分支有更新，请保留草稿后重试。');
+        throw error;
+      }
     }
+    rememberCommit(files, revision, saved.sha);
     return {oid:saved.sha, url:saved.html_url};
   }
 
-  async function listPages() {
-    const revision = await head();
-    const {tree} = await request(repo + '/git/trees/' + revision + '?recursive=1');
-    const paths = tree.map(item => item.path).filter(path =>
-      /^(?:index\.html|(?:articles|contact|navigation|passwords|services)\/index\.html|articles\/[a-z\d-]+\/index\.html|(?:telegram|x|tiktok)\/(?:tutorials\/)?index\.html)$/.test(path));
+  async function listPages(refresh) {
+    const current = refresh || !snapshot ? useRevision(await head()) : snapshot;
+    if (!current.paths || refresh) {
+      const {tree} = await request(repo + '/git/trees/' + current.revision + '?recursive=1');
+      current.paths = tree.map(item => item.path).filter(path =>
+        /^(?:index\.html|(?:articles|contact|navigation|passwords|services)\/index\.html|articles\/[a-z\d-]+\/index\.html|(?:telegram|x|tiktok)\/(?:tutorials\/)?index\.html)$/.test(path));
+      await cachedRead('daily-password.json', current);
+    }
+    const paths = [...new Set([...current.paths,...drafts.keys()])];
     return Promise.all(paths.map(async path => {
-      const html = await read(path,revision);
+      const html = drafts.get(path)?.html ?? await cachedRead(path,current);
       return {path,title:html.match(/<title>([^<]*)<\/title>/i)?.[1].split(' · ')[0] || path};
     }));
   }
 
-  async function editPage(path, method, data) {
-    const revision = await head();
-    const html = await read(path, revision);
-    const currentVersion = await version(html);
+  async function pageDraft(path) {
+    if (drafts.has(path)) return drafts.get(path);
+    const html = await cachedRead(path, snapshot);
     const locked = html.match(encrypted);
-    if (method === 'GET') {
-      if (!locked) return {html,version:currentVersion};
-      const payload = bytes(locked[3]);
-      const plain = await crypto.subtle.decrypt({name:'AES-GCM',iv:payload.slice(0,12)},await key(locked[2],revision),payload.slice(12));
-      return {html,markdown:decode.decode(plain),version:currentVersion};
-    }
+    if (!locked) return {base:html,html};
+    const payload = bytes(locked[3]);
+    const plain = await crypto.subtle.decrypt({name:'AES-GCM',iv:payload.slice(0,12)},await key(locked[2],snapshot),payload.slice(12));
+    return {base:html,html,markdown:decode.decode(plain)};
+  }
 
-    if (currentVersion !== data.version) throw new Error('仓库里的页面已有新版本。请保留草稿后重新打开页面。');
-    let next = data.html;
-    if (locked) {
+  async function editPage(path, method, data) {
+    const {base,html,markdown} = await pageDraft(path);
+    const currentVersion = await version(markdown ?? html);
+    if (method === 'GET') return {html,markdown,version:currentVersion};
+    if (currentVersion !== data.version) throw new Error('草稿已有新版本，请重新打开页面。');
+    if (markdown !== undefined) {
+      if (typeof data.markdown !== 'string') throw new Error('请输入教程正文。');
+      drafts.set(path, {base,html,markdown:data.markdown});
+    } else {
+      if (typeof data.html !== 'string' || !/^<!doctype html>/i.test(data.html) || !/<\/html>\s*$/i.test(data.html)) throw new Error('请输入完整的 HTML 页面。');
+      if (data.html === base) drafts.delete(path);
+      else drafts.set(path, {base,html:data.html});
+    }
+    return {version:await version(data.markdown ?? data.html),pending:drafts.size};
+  }
+
+  async function submitDrafts() {
+    if (!drafts.size) return {unchanged:true,pending:0};
+    const pending = new Map(drafts);
+    const revision = await head();
+    const current = revision === snapshot.revision ? snapshot : {revision,files:new Map()};
+    const files = Object.fromEntries(await Promise.all([...pending].map(async ([path, draft]) => {
+      const published = revision === snapshot.revision ? draft.base : await read(path,revision,true);
+      if (published !== draft.base) throw new Error('远端页面已有更新，草稿已保留。请核对页面 ' + path + ' 后再提交。');
+      if (draft.markdown === undefined) return [path,draft.html];
+      const locked = published.match(encrypted);
       const iv = crypto.getRandomValues(new Uint8Array(12));
-      const payload = new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},await key(locked[2],revision),text.encode(data.markdown)));
+      const payload = new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},await key(locked[2],current),text.encode(draft.markdown)));
       const encryptedBody = new Uint8Array(iv.length + payload.length);
       encryptedBody.set(iv);
       encryptedBody.set(payload,iv.length);
-      next = html.replace(encrypted, (_, open, _group, _payload, close) => open + base64(encryptedBody) + close);
-    }
-    if (typeof next !== 'string' || !/^<!doctype html>/i.test(next) || !/<\/html>\s*$/i.test(next)) throw new Error('请输入完整的 HTML 页面。');
-    if (next === html) return {version:currentVersion, unchanged:true};
-    return {version:await version(next),commit:await commit({[path]:next},revision,'更新教程助手页面 ' + path)};
+      return [path,published.replace(encrypted, (_, open, _group, _payload, close) => open + base64(encryptedBody) + close)];
+    })));
+    const saved = await commit(files,revision,'更新教程助手页面');
+    for (const path of pending.keys()) drafts.delete(path);
+    return {commit:saved,pending:drafts.size};
   }
 
   async function newTutorial({title, slug, platform}) {
@@ -181,11 +231,10 @@
     if (!title || !/^[a-z\d][a-z\d-]{0,62}$/.test(slug) || !groups.includes(platform)) {
       throw new Error('请填写标题、英文路径和所属平台。');
     }
-    const revision = await head();
     const path = 'articles/' + slug + '/index.html';
     const parent = platform + '/tutorials/index.html';
-    const [existing, listing] = await Promise.all([read(path,revision,true),read(parent,revision)]);
-    if (existing !== null) throw new Error('这个教程路径已存在。');
+    if (snapshot.paths.includes(path) || drafts.has(path)) throw new Error('这个教程路径已存在。');
+    const {base,html:listing} = await pageDraft(parent);
     const page = new DOMParser().parseFromString(listing,'text/html');
     const list = page.querySelector('.tutorial-list');
     if (!list) throw new Error('找不到平台教程列表。');
@@ -212,8 +261,9 @@
     back.href = '../../' + parent;
     const updatedList = listing.replace(/(<ul class="tutorial-list">[\s\S]*?)(<\/ul>)/, (_, start, end) => start + '\n      ' + item.outerHTML + '\n    ' + end);
     list.replaceWith(article);
-    const files = {[path]:'<!doctype html>\n' + page.documentElement.outerHTML + '\n', [parent]:updatedList};
-    return {path,commit:await commit(files,revision,'新增教程 ' + slug)};
+    drafts.set(path,{base:null,html:'<!doctype html>\n' + page.documentElement.outerHTML + '\n'});
+    drafts.set(parent,{base,html:updatedList});
+    return {path,pending:drafts.size};
   }
 
   window.onlineEditor = {
@@ -221,7 +271,7 @@
       signingKey = await importKey(pem);
       try {
         access = null;
-        await head();
+        useRevision(await head());
       } catch (error) {
         signingKey = undefined;
         access = null;
@@ -230,9 +280,10 @@
     },
     async api(url, method, data) {
       const route = new URL(url, location.href);
-      if (route.pathname === '/api/pages') return listPages();
+      if (route.pathname === '/api/pages') return listPages(route.searchParams.has('refresh'));
       if (route.pathname === '/api/page') return editPage(route.searchParams.get('path'),method,data);
       if (route.pathname === '/api/tutorial') return newTutorial(data);
+      if (route.pathname === '/api/submit' && method === 'POST') return submitDrafts();
       throw new Error('该后台操作不可用。');
     },
   };
