@@ -11,7 +11,7 @@
   let access;
   let fetchingAccess;
 
-  async function request(route, {method = 'GET', raw = false, data, allowMissing = false, authorization} = {}) {
+  async function request(route, {method = 'GET', raw = false, data, allowMissing = false, authorization, denied} = {}) {
     const response = await fetch(github + route, {
       method, cache:'no-store', signal:AbortSignal.timeout(25000),
       headers: {
@@ -22,8 +22,11 @@
       body:data ? JSON.stringify(data) : undefined,
     });
     if (response.status === 404 && allowMissing) return null;
+    if ([401,403,404,422].includes(response.status) && denied) {
+      throw new Error(denied + '（GitHub ' + response.status + '）');
+    }
     if (response.status === 401 || response.status === 403) {
-      throw new Error('GitHub 授权失败，请确认密钥属于主站的 GitHub App，并检查仓库权限。');
+      throw new Error('GitHub 拒绝访问教程助手仓库（' + response.status + '）。');
     }
     if (!response.ok) throw new Error('GitHub 请求失败，请稍后重试。');
     return raw ? response.text() : response.json();
@@ -71,11 +74,20 @@
     const payload = header + '.' + claims;
     const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5',signingKey,text.encode(payload));
     const authorization = payload + '.' + base64url(new Uint8Array(signature));
-    const installation = await request(repo + '/installation',{authorization,allowMissing:true});
+    const app = await request('app',{
+      authorization,
+      denied:'GitHub 未接受这把私钥。请从 Ash857-Biogg（4208905）的 Private keys 下载或选择已有的 .pem',
+    });
+    if (String(app.id) !== appId) throw new Error('这把密钥不属于 Ash857-Biogg（4208905）。');
+    const installation = await request(repo + '/installation',{
+      authorization, allowMissing:true,
+      denied:'密钥验证已通过，但 GitHub 拒绝读取教程助手的 App 安装信息',
+    });
     if (!installation) throw new Error('这个 GitHub App 尚未获准访问 857-tutorial-assistant 仓库。');
     access = await request('app/installations/' + installation.id + '/access_tokens',{
       method:'POST', authorization,
       data:{repositories:[repository.split('/')[1]], permissions:{contents:'write'}},
+      denied:'密钥验证已通过，但 GitHub 拒绝签发仓库写入令牌。请检查教程助手已加入安装范围，且 Contents 为 Read and write',
     });
     return access.token;
   }

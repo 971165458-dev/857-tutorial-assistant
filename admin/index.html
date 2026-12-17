@@ -8,7 +8,7 @@
   <meta name="auto-publish" content="__AUTO_PUBLISH__">
   <title>教程助手后台</title>
   <link rel="stylesheet" href="style.css">
-  <script src="online.js" defer></script>
+  <script src="online.js?v=pem-auth-2" defer></script>
   <script src="editor.js" defer></script>
 </head>
 <body>
@@ -91,10 +91,11 @@
   <dialog id="github-auth" aria-labelledby="github-auth-title">
     <form id="github-auth-form">
       <h2 id="github-auth-title">导入 GitHub App 密钥</h2>
-      <p>选择主站使用的 .pem 文件。GitHub App 需要有教程助手仓库的内容写入权限。</p>
+      <p>请选择 Ash857-Biogg（App ID 4208905）的 .pem 私钥。</p>
       <label>密钥文件<input name="pem" type="file" accept=".pem" required></label>
       <p id="github-auth-status" role="status"></p>
       <div class="actions">
+        <a href="https://github.com/settings/apps/ash857-biogg" target="_blank" rel="noopener noreferrer">GitHub App 设置</a>
         <button class="primary" type="submit">导入密钥</button>
       </div>
     </form>
