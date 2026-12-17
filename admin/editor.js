@@ -10,6 +10,8 @@ const guideEditor = byId('guide-editor');
 const guideActions = byId('guide-actions');
 const removeGuide = byId('remove-guide-option');
 const token = document.querySelector('[name="editor-token"]').content;
+const autoPublish = document.querySelector('[name="auto-publish"]').content === 'true';
+const commitLink = byId('commit-link');
 let active = null;
 let selected = null;
 let visual = true;
@@ -141,6 +143,7 @@ function showMode() {
 }
 
 async function openPage(path) {
+  status.textContent = autoPublish ? '正在读取仓库页面…' : '正在打开页面…';
   const page = await api('/api/page?path=' + encodeURIComponent(path));
   active = { path, version:page.version, encrypted:page.markdown !== undefined };
   pages.querySelector('[aria-current]')?.removeAttribute('aria-current');
@@ -154,7 +157,18 @@ async function openPage(path) {
   byId('mode').disabled = active.encrypted;
   byId('save').disabled = true;
   showMode();
-  status.textContent = active.encrypted ? '加密正文 · 保存时重新加密' : '本机编辑';
+  commitLink.hidden = true;
+  status.textContent = active.encrypted ? '加密正文 · 保存时重新加密' : autoPublish ? '保存后推送到 GitHub' : '本机编辑';
+}
+
+function showSaved(result, localMessage) {
+  if (result.commit) {
+    commitLink.href = result.commit.url;
+    commitLink.hidden = false;
+    status.textContent = result.localCopyFailed ? '已推送到 GitHub，本机副本未更新' : '已推送到 GitHub，等待网站发布';
+  } else {
+    status.textContent = result.unchanged ? '页面没有变化' : localMessage;
+  }
 }
 
 preview.addEventListener('load', () => {
@@ -376,6 +390,8 @@ byId('save').addEventListener('click', async () => {
   capture();
   const save = byId('save');
   save.disabled = true;
+  commitLink.hidden = true;
+  status.textContent = autoPublish ? '正在保存并推送…' : '正在保存…';
   try {
     const revision = source.value;
     const current = active;
@@ -385,7 +401,8 @@ byId('save').addEventListener('click', async () => {
     active.version = result.version;
     dirty = visualDirty || source.value !== revision;
     save.disabled = !dirty;
-    status.textContent = dirty ? '已保存先前版本，还有新修改未保存' : '已保存到本机工作区';
+    showSaved(result, '已保存到本机工作区');
+    if (dirty) status.textContent += '，还有新修改未保存';
   } catch (error) {
     save.disabled = false;
     status.textContent = error.message;
@@ -411,7 +428,7 @@ byId('create-form').addEventListener('submit', async event => {
     await openPage(result.path);
     form.reset();
     dialog.close();
-    status.textContent = '教程已创建并加入平台列表';
+    showSaved(result, '教程已创建并加入平台列表');
   } catch (error) {
     byId('create-status').textContent = error.message;
   } finally {

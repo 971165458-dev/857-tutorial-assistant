@@ -3,9 +3,11 @@ import { createHash, randomBytes, createCipheriv, createDecipheriv } from 'node:
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { branchHead, publishFiles, readPublishedFile } from './github.mjs'
 
 const admin = fileURLToPath(new URL('./', import.meta.url))
 const root = resolve(process.env.TUTORIAL_SITE_DIR || join(admin, '..'))
+const autoPublish = process.env.TUTORIAL_LOCAL_ONLY !== '1'
 const port = Number(process.env.PORT || 4178)
 const host = '127.0.0.1:' + port
 const token = randomBytes(32).toString('hex')
@@ -23,6 +25,27 @@ async function pages() {
     ...[...platforms].flatMap(platform => [platform+'/index.html',platform+'/tutorials/index.html']),
     ...articles.filter(entry => entry.isDirectory() && /^[a-z\d-]+$/.test(entry.name)).map(entry => 'articles/'+entry.name+'/index.html'),
   ]
+}
+
+async function readPage(path, head) {
+  const content = autoPublish ? await readPublishedFile(path, head) : await readFile(join(root, path), 'utf8')
+  if (content === null) throw new Error('仓库里找不到这个页面。')
+  return content
+}
+
+async function saveFiles(files, head, message) {
+  const commit = autoPublish ? await publishFiles(files, head, message) : null
+  try {
+    for (const [path, contents] of Object.entries(files)) {
+      const file = join(root, path)
+      await mkdir(dirname(file), { recursive:true })
+      await replaceFile(file, contents)
+    }
+  } catch (error) {
+    if (!commit) throw error
+    return { commit, localCopyFailed:true }
+  }
+  return { commit }
 }
 
 async function replaceFile(file, data) {
@@ -46,8 +69,8 @@ async function body(request) {
   return JSON.parse(Buffer.concat(parts))
 }
 
-async function keyFor(group) {
-  const { passwords } = JSON.parse(await readFile(join(root, 'daily-password.json'), 'utf8'))
+async function keyFor(group, head) {
+  const { passwords } = JSON.parse(await readPage('daily-password.json', head))
   if (typeof passwords?.[group] !== 'string') throw new Error('当前密码组缺少密码')
   return hash(passwords[group])
 }
@@ -85,18 +108,25 @@ async function createTutorial(data) {
   }
   const path = 'articles/' + slug + '/index.html'
   const directory = dirname(join(root, path))
-  const indexFile = join(root, platform, 'tutorials/index.html')
-  const index = await readFile(indexFile, 'utf8')
+  const indexPath = platform + '/tutorials/index.html'
+  const head = autoPublish ? await branchHead() : null
+  const index = await readPage(indexPath, head)
+  if (autoPublish && await readPublishedFile(path, head) !== null) throw new Error('这个教程路径已存在')
   const marker = '</ul>'
   const listStart = index.indexOf('<ul class="tutorial-list">')
   const listEnd = listStart < 0 ? -1 : index.indexOf(marker, listStart)
   if (listEnd < 0) throw new Error('找不到平台教程列表')
   const name = encode(title)
   const item = `<li><a class="account-option" href="../../${path}">${name}</a></li>\n    `
+  const files = {
+    [path]:newTutorial(name, '../../'+platform+'/tutorials/index.html'),
+    [indexPath]:index.slice(0, listEnd) + item + index.slice(listEnd),
+  }
+  if (autoPublish) return { path, ...await saveFiles(files, head, '新增教程 ' + slug) }
   await mkdir(directory)
   try {
-    await writeFile(join(root, path), newTutorial(name, '../../'+platform+'/tutorials/index.html'), { flag:'wx' })
-    await replaceFile(indexFile, index.slice(0, listEnd) + item + index.slice(listEnd))
+    await writeFile(join(root, path), files[path], { flag:'wx' })
+    await replaceFile(join(root, indexPath), files[indexPath])
   } catch (error) {
     await rm(directory, { recursive:true, force:true })
     throw error
@@ -116,7 +146,7 @@ const server = createServer(async (req, res) => {
   try {
     if (isRead && url.pathname === '/') {
       const html = await readFile(join(admin, 'index.html'), 'utf8')
-      return reply(200, html.replace('__EDITOR_TOKEN__', token), types['.html'])
+      return reply(200, html.replace('__EDITOR_TOKEN__', token).replace('__AUTO_PUBLISH__', String(autoPublish)), types['.html'])
     }
     if (isRead && ['/editor.js','/style.css'].includes(url.pathname)) {
       return reply(200, await readFile(join(admin, url.pathname.slice(1))), types[extname(url.pathname)])
@@ -140,14 +170,15 @@ const server = createServer(async (req, res) => {
     }
 
     const path = url.searchParams.get('path')
-    if (url.pathname === '/api/page' && (await pages()).includes(path)) {
-      const file = join(root, path)
+    const isArticle = typeof path === 'string' && /^articles\/[a-z\d-]+\/index\.html$/.test(path)
+    if (url.pathname === '/api/page' && ((autoPublish && isArticle) || (await pages()).includes(path))) {
       if (isRead) {
-        const html = await readFile(file, 'utf8')
+        const head = autoPublish ? await branchHead() : null
+        const html = await readPage(path, head)
         const match = html.match(encrypted)
         if (!match) return reply(200, { html, version:version(html) })
         const data = Buffer.from(match[3], 'base64')
-        const decipher = createDecipheriv('aes-256-gcm', await keyFor(match[2]), data.subarray(0,12))
+        const decipher = createDecipheriv('aes-256-gcm', await keyFor(match[2], head), data.subarray(0,12))
         decipher.setAuthTag(data.subarray(-16))
         const markdown = Buffer.concat([decipher.update(data.subarray(12,-16)),decipher.final()]).toString('utf8')
         return reply(200, { markdown, version:version(html) })
@@ -155,20 +186,22 @@ const server = createServer(async (req, res) => {
       if (req.method === 'PUT') {
         const data = await body(req)
         const save = mutations.then(async () => {
-          const html = await readFile(file, 'utf8')
+          const head = autoPublish ? await branchHead() : null
+          const html = await readPage(path, head)
           if (version(html) !== data.version) throw new Error('页面已被其他操作修改，请重新打开')
           const match = html.match(encrypted)
           let next = data.html
           if (match) {
             if (typeof data.markdown !== 'string') throw new Error('请输入加密教程的正文')
             const iv = randomBytes(12)
-            const cipher = createCipheriv('aes-256-gcm', await keyFor(match[2]), iv)
+            const cipher = createCipheriv('aes-256-gcm', await keyFor(match[2], head), iv)
             const payload = Buffer.concat([iv, cipher.update(data.markdown), cipher.final(), cipher.getAuthTag()]).toString('base64')
             next = html.replace(encrypted, (_, open, _group, _payload, close) => open+payload+close)
           }
           if (typeof next !== 'string' || !/^<!doctype html>/i.test(next) || !/<\/html>\s*$/i.test(next)) throw new Error('请输入完整的 HTML 页面')
-          await replaceFile(file, next)
-          return { version:version(next) }
+          if (next === html) return { version:version(next), unchanged:true }
+          const saved = await saveFiles({ [path]:next }, head, '更新教程助手页面 ' + path)
+          return { version:version(next), ...saved }
         })
         mutations = save.catch(() => {})
         return reply(200, await save)
