@@ -453,12 +453,12 @@ if (online) {
     event.preventDefault();
     const form = event.currentTarget;
     const button = event.submitter;
-    const credential = form.elements.token.value.trim();
+    const keyFile = form.elements.pem.files[0];
     form.reset();
     button.disabled = true;
     message.textContent = '正在连接 GitHub…';
     try {
-      await window.onlineEditor.authorize(credential);
+      await window.onlineEditor.authorize(await keyFile.text());
       await start();
       auth.close();
     } catch (error) {

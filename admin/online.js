@@ -1,18 +1,21 @@
 (() => {
   const repository = '971165458-dev/857-tutorial-assistant';
+  const appId = '2409511';
   const github = 'https://api.github.com/';
   const repo = 'repos/' + repository;
   const text = new TextEncoder();
   const decode = new TextDecoder();
   const groups = ['telegram','x','tiktok'];
   const encrypted = /(<script type="application\/octet-stream" id="encrypted-article" data-password-group="([^"]+)">\s*)([\w+/]+={0,2})(\s*<\/script>)/;
-  let token = '';
+  let signingKey;
+  let access;
+  let fetchingAccess;
 
-  async function request(route, {method = 'GET', raw = false, data, allowMissing = false} = {}) {
+  async function request(route, {method = 'GET', raw = false, data, allowMissing = false, authorization} = {}) {
     const response = await fetch(github + route, {
       method, cache:'no-store', signal:AbortSignal.timeout(25000),
       headers: {
-        Authorization:'Bearer ' + token,
+        Authorization:'Bearer ' + (authorization ?? await installationToken()),
         Accept:raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
         ...(data ? {'Content-Type':'application/json'} : {}),
       },
@@ -20,7 +23,7 @@
     });
     if (response.status === 404 && allowMissing) return null;
     if (response.status === 401 || response.status === 403) {
-      throw new Error('GitHub 授权失败，请检查令牌及仓库权限。');
+      throw new Error('GitHub 授权失败，请确认密钥属于主站的 GitHub App，并检查仓库权限。');
     }
     if (!response.ok) throw new Error('GitHub 请求失败，请稍后重试。');
     return raw ? response.text() : response.json();
@@ -36,6 +39,52 @@
       buffer += String.fromCharCode(...value.subarray(start,start+8192));
     }
     return btoa(buffer);
+  }
+
+  function der(tag, value) {
+    const length = value.length;
+    const size = length < 128 ? [length] : length < 256 ? [0x81, length] : [0x82, length >> 8, length & 255];
+    return Uint8Array.from([tag, ...size, ...value]);
+  }
+
+  async function importKey(pem) {
+    const match = pem.trim().match(/^-----BEGIN (RSA PRIVATE KEY|PRIVATE KEY)-----([\s\S]+)-----END \1-----$/);
+    if (!match) throw new Error('请选择有效的 GitHub App .pem 密钥文件。');
+    try {
+      let key = bytes(match[2].replace(/\s/g, ''));
+      if (match[1] === 'RSA PRIVATE KEY') {
+        // PKCS#8 wraps the PKCS#1 key with its RSA algorithm identifier.
+        const rsa = [0x30,0x0d,0x06,0x09,0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x01,0x05,0x00];
+        key = der(0x30, [0x02,0x01,0x00,...rsa,...der(0x04,key)]);
+      }
+      return await crypto.subtle.importKey('pkcs8',key,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']);
+    } catch {
+      throw new Error('无法读取该密钥，请选择 GitHub 下载的 .pem 文件。');
+    }
+  }
+
+  const base64url = value => base64(value).replace(/=+$/, '').replace(/\+/g,'-').replace(/\//g,'_');
+  async function refreshToken() {
+    const now = Math.floor(Date.now() / 1000);
+    const header = base64url(text.encode(JSON.stringify({alg:'RS256',typ:'JWT'})));
+    const claims = base64url(text.encode(JSON.stringify({iat:now-60,exp:now+8*60,iss:appId})));
+    const payload = header + '.' + claims;
+    const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5',signingKey,text.encode(payload));
+    const authorization = payload + '.' + base64url(new Uint8Array(signature));
+    const installation = await request(repo + '/installation',{authorization,allowMissing:true});
+    if (!installation) throw new Error('这个 GitHub App 尚未获准访问 857-tutorial-assistant 仓库。');
+    access = await request('app/installations/' + installation.id + '/access_tokens',{
+      method:'POST', authorization,
+      data:{repositories:[repository.split('/')[1]], permissions:{contents:'write'}},
+    });
+    return access.token;
+  }
+
+  async function installationToken() {
+    if (access?.token && Date.parse(access.expires_at) > Date.now()+60000) return access.token;
+    if (!signingKey) throw new Error('请先导入 GitHub App 密钥。');
+    fetchingAccess ??= refreshToken().finally(() => { fetchingAccess = null; });
+    return fetchingAccess;
   }
 
   const hash = value => crypto.subtle.digest('SHA-256', text.encode(value));
@@ -143,13 +192,14 @@
   }
 
   window.onlineEditor = {
-    async authorize(value) {
-      token = value;
+    async authorize(pem) {
+      signingKey = await importKey(pem);
       try {
-        await request('user');
+        access = null;
         await head();
       } catch (error) {
-        token = '';
+        signingKey = undefined;
+        access = null;
         throw error;
       }
     },

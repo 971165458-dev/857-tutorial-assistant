@@ -90,13 +90,12 @@
   </dialog>
   <dialog id="github-auth" aria-labelledby="github-auth-title">
     <form id="github-auth-form">
-      <h2 id="github-auth-title">授权 GitHub</h2>
-      <p>为 857-tutorial-assistant 仓库创建细粒度访问令牌，授予「Contents」读取和写入权限。</p>
-      <label>GitHub 访问令牌<input name="token" type="password" autocomplete="off" required></label>
+      <h2 id="github-auth-title">导入 GitHub App 密钥</h2>
+      <p>选择主站使用的 .pem 文件。GitHub App 需要有教程助手仓库的内容写入权限。</p>
+      <label>密钥文件<input name="pem" type="file" accept=".pem" required></label>
       <p id="github-auth-status" role="status"></p>
       <div class="actions">
-        <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">创建令牌</a>
-        <button class="primary" type="submit">连接 GitHub</button>
+        <button class="primary" type="submit">导入密钥</button>
       </div>
     </form>
   </dialog>
