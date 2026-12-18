@@ -37,6 +37,10 @@
       for (const attr of ['href', 'src']) {
         const value = child.getAttribute(attr);
         if (!value || (attr === 'href' ? tag !== 'a' : !['img', 'iframe', 'video'].includes(tag))) continue;
+        if (tag === 'img' && /^data:image\/(?:png|jpeg|webp|gif);base64,[a-z\d+/]+=*$/i.test(value)) {
+          node.setAttribute('src', value);
+          continue;
+        }
         const url = safeURL(value);
         if (!url || (tag === 'iframe' && (url.protocol !== 'https:' || !frames.has(url.hostname)))) continue;
         node.setAttribute(attr, url.href);
@@ -44,6 +48,7 @@
       if (tag === 'img' || tag === 'iframe') node.loading = 'lazy';
       if (tag === 'img') node.alt = child.getAttribute('alt') ?? '';
       if (tag === 'a' && child.title === '教程按钮') node.title = child.title;
+      if (tag === 'img' && child.title === '教程海报') node.title = child.title;
       if (tag === 'iframe') {
         if (!node.hasAttribute('src')) continue;
         node.title = '视频';
@@ -51,15 +56,19 @@
         node.referrerPolicy = 'strict-origin-when-cross-origin';
       }
       if (tag === 'video') { node.controls = true; node.playsInline = true; }
-      for (const key of ['color', 'text-align']) {
-        const value = child.style?.getPropertyValue(key).trim();
-        if (/^(#[\da-f]{3,8}|left|center|right)$/i.test(value ?? '')) node.style.setProperty(key, value);
-      }
+      const color = child.style?.color;
+      const align = child.style?.textAlign;
+      if (/^(?:#[\da-f]{3,8}|rgba?\([\d.,\s]+\))$/i.test(color ?? '')) node.style.color = color;
+      if (/^(left|center|right)$/.test(align ?? '')) node.style.textAlign = align;
       for (const name of child.classList) {
         if (/^(tutorial-[\w-]+|article-video)$/.test(name)) node.classList.add(name);
       }
       const layout = child.getAttribute('data-layout');
       if (node.classList.contains('tutorial-section') && /^(text|text-image|image-text|text-icon)$/.test(layout)) node.dataset.layout = layout;
+      if (node.classList.contains('tutorial-section-icon')) {
+        const icon = child.getAttribute('data-icon');
+        if (icon && /^[a-z-]+$/.test(icon)) node.dataset.icon = icon;
+      }
       clean(child, node);
       output.append(node);
     }

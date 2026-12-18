@@ -120,10 +120,10 @@ button:disabled { cursor: default; opacity: .56; }
 #guide-actions { padding: 8px 16px; border-bottom: 1px solid var(--border); }
 #remove-guide-option:not(:disabled) { color: #a32424; }
 .preview-stage { display: flex; flex: 1; min-width: 0; padding: 12px; background: #e9eef5; }
-iframe, textarea { display: block; width: 100%; min-height: max(470px, calc(100dvh - 210px)); }
-iframe { margin-inline: auto; border: 1px solid #cbd7e7; border-radius: 10px; background: #fff; }
+#preview, #source { display: block; width: 100%; min-height: max(470px, calc(100dvh - 210px)); }
+#preview { margin-inline: auto; border: 1px solid #cbd7e7; border-radius: 10px; background: #fff; }
 .preview-stage[data-view="phone"] iframe { max-width: 390px; }
-textarea { padding: 16px; resize: vertical; border: 0; border-radius: 0; font: 14px/1.65 ui-monospace, monospace; }
+#source { padding: 16px; resize: vertical; border: 0; border-radius: 0; font: 14px/1.65 ui-monospace, monospace; }
 dialog { width: min(430px, calc(100% - 24px)); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; color: inherit; }
 dialog::backdrop { background: #202e4277; }
 dialog h2 { margin-bottom: 14px; }

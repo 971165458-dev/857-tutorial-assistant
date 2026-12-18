@@ -21,6 +21,11 @@ let visualDirty = false;
 let opening = 0;
 let pending = 0;
 let submitting = false;
+let mainMode = false;
+let mainUnsaved = false;
+let unmountMain;
+const mainCanvas = byId('main-article-editor');
+const mainModeButton = byId('main-editor-mode');
 const submitChanges = byId('submit-changes');
 submitChanges.hidden = !online;
 if (online) {
@@ -169,6 +174,20 @@ function render() {
 }
 
 function showMode() {
+  const article = /^articles\/[^/]+\/index\.html$/.test(active.path);
+  mainModeButton.hidden = !article;
+  mainModeButton.textContent = mainMode ? '页面预览' : '主站编辑';
+  mainCanvas.hidden = !mainMode;
+  byId('mode').hidden = mainMode;
+  byId('save').hidden = mainMode;
+  if (mainMode) {
+    source.hidden = byId('stage').hidden = byId('toolbar').hidden = true;
+    guideActions.hidden = guideEditor.hidden = cardEditor.hidden = true;
+    mountArticleCanvas();
+    return;
+  }
+  unmountMain?.();
+  unmountMain = undefined;
   source.hidden = visual;
   byId('stage').hidden = !visual;
   byId('toolbar').hidden = !visual;
@@ -179,6 +198,68 @@ function showMode() {
   }
   byId('mode').textContent = visual ? (active.encrypted ? '正文源码' : 'HTML 源码') : '可视化编辑';
   if (visual) render();
+}
+
+function mountArticleCanvas() {
+  unmountMain?.();
+  const shell = new DOMParser().parseFromString(active.encrypted ? active.html : source.value,'text/html');
+  const body = shell.querySelector('.article-content');
+  const heading = shell.querySelector('main h1');
+  const cover = shell.querySelector('.article-cover');
+  let savedMarkdown = active.encrypted ? source.value : body.innerHTML.trim();
+  const site = new URL(online ? '../' : '/site/', location.href);
+  const articleUrl = new URL(active.path, site);
+  const resolveMedia = url => {
+    if (url.startsWith('/') && !url.startsWith('//')) return new URL(url.slice(1),site).href;
+    return URL.canParse(url,articleUrl) ? new URL(url,articleUrl).href : '';
+  };
+  unmountMain = window.mountMainTutorialEditor(mainCanvas, {
+    title:heading.textContent,
+    md:savedMarkdown,
+    description:shell.querySelector('meta[name="description"]')?.content ?? '',
+    cover:cover?.getAttribute('src') ?? '',
+    resolveMedia,
+    onChange:() => { mainUnsaved = true; },
+    onSave:async article => {
+      try {
+        heading.textContent = article.title;
+        shell.title = article.title + ' · 857 教程助手';
+        const meta = shell.querySelector('meta[name="description"]') ?? shell.createElement('meta');
+        meta.name = 'description';
+        meta.content = article.description;
+        if (article.description) shell.head.append(meta);
+        else meta.remove();
+        const existingCover = shell.querySelector('.article-cover');
+        if (article.cover) {
+          if (!isWebAddress(article.cover) && !/^data:image\/(?:png|jpeg|webp|gif);base64,[a-z\d+/]+=*$/i.test(article.cover)) {
+            throw new Error('请使用图片网址或上传图片。');
+          }
+          const image = existingCover ?? shell.createElement('img');
+          image.classList.add('article-cover');
+          image.setAttribute('src',article.cover);
+          image.alt = '';
+          if (!existingCover) body.before(image);
+        } else existingCover?.remove();
+        if (active.encrypted) {
+          active.html = '<!doctype html>\n' + shell.documentElement.outerHTML + '\n';
+          source.value = article.md;
+        } else {
+          if (article.md !== savedMarkdown) body.innerHTML = marked.parse(article.md);
+          source.value = '<!doctype html>\n' + shell.documentElement.outerHTML + '\n';
+        }
+        dirty = true;
+        await saveDraft();
+        savedMarkdown = article.md;
+        mainUnsaved = false;
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    },
+  });
+}
+
+function unfinishedCanvas() {
+  return mainMode && (mainUnsaved || Boolean(mainCanvas.querySelector('[data-item-save]')));
 }
 
 async function openPage(path) {
@@ -199,6 +280,8 @@ async function openPage(path) {
   byId('title').textContent = item?.textContent ?? path;
   source.value = active.encrypted ? page.markdown : page.html;
   visual = true;
+  mainMode = /^articles\/[^/]+\/index\.html$/.test(path) && Boolean(window.mountMainTutorialEditor);
+  mainUnsaved = false;
   dirty = false;
   visualDirty = false;
   byId('mode').disabled = false;
@@ -433,6 +516,14 @@ byId('toolbar').addEventListener('click', event => {
 });
 
 source.addEventListener('input', markDirty);
+mainModeButton.addEventListener('click', () => {
+  if (unfinishedCanvas() && !confirm('还有未保留的画布改动，切换后会放弃这些改动。继续？')) return;
+  capture();
+  mainMode = !mainMode;
+  mainUnsaved = false;
+  visual = true;
+  showMode();
+});
 byId('mode').addEventListener('click', () => {
   capture();
   visual = !visual;
@@ -440,7 +531,8 @@ byId('mode').addEventListener('click', () => {
 });
 pages.addEventListener('click', async event => {
   const path = event.target.closest('[data-path]')?.dataset.path;
-  if (!path || path === active?.path || submitting || (!online && dirty && !confirm('放弃尚未保存的修改？'))) return;
+  if (!path || path === active?.path || submitting) return;
+  if ((unfinishedCanvas() || (!online && dirty)) && !confirm('放弃尚未保存的修改？')) return;
   try {
     if (online && dirty) await saveDraft();
     await openPage(path);
@@ -452,14 +544,15 @@ async function saveDraft() {
   capture();
   const current = active;
   const revision = source.value;
-  const data = {version:current.version,[current.encrypted ? 'markdown' : 'html']:revision};
+  const data = current.encrypted ?
+    {version:current.version,html:current.html,markdown:revision} : {version:current.version,html:revision};
   const result = await api('/api/page?path=' + encodeURIComponent(current.path), 'PUT', data);
-  pending = result.pending;
+  pending = result.pending ?? pending;
   if (active === current) {
     current.version = result.version;
     dirty = visualDirty || source.value !== revision;
     byId('save').disabled = !dirty;
-    status.textContent = dirty ? '已保留之前的草稿，还有新修改' : '草稿已保留，等待统一提交';
+    showSaved(result, online ? '草稿已保留，等待统一提交' : '已保存到本机工作区');
   }
   updateSubmit();
 }
@@ -493,7 +586,7 @@ byId('save').addEventListener('click', async () => {
 });
 
 byId('new').addEventListener('click', async () => {
-  if (submitting || (!online && dirty && !confirm('放弃尚未保存的修改？'))) return;
+  if (submitting || ((unfinishedCanvas() || (!online && dirty)) && !confirm('放弃尚未保存的修改？'))) return;
   try {
     if (online && dirty) await saveDraft();
   } catch (error) {
@@ -526,11 +619,15 @@ byId('create-form').addEventListener('submit', async event => {
   }
 });
 window.addEventListener('beforeunload', event => {
-  if (dirty || pending) event.preventDefault();
+  if (dirty || pending || unfinishedCanvas()) event.preventDefault();
 });
 
 submitChanges.addEventListener('click', async () => {
   if (submitting) return;
+  if (unfinishedCanvas()) {
+    status.textContent = '请先保存当前板块，再点击画布里的「保留草稿」。';
+    return;
+  }
   submitting = true;
   const workspace = document.querySelector('.workspace');
   const sidebar = document.querySelector('.sidebar');

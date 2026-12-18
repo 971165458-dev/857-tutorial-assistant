@@ -195,7 +195,9 @@
     if (currentVersion !== data.version) throw new Error('草稿已有新版本，请重新打开页面。');
     if (markdown !== undefined) {
       if (typeof data.markdown !== 'string') throw new Error('请输入教程正文。');
-      drafts.set(path, {base,html,markdown:data.markdown});
+      const shell = data.html ?? html;
+      if (typeof shell !== 'string' || shell.match(encrypted)?.[2] !== html.match(encrypted)?.[2]) throw new Error('加密文章的密码组不能在正文编辑中修改。');
+      drafts.set(path, {base,html:shell,markdown:data.markdown});
     } else {
       if (typeof data.html !== 'string' || !/^<!doctype html>/i.test(data.html) || !/<\/html>\s*$/i.test(data.html)) throw new Error('请输入完整的 HTML 页面。');
       if (data.html === base) drafts.delete(path);
@@ -219,7 +221,7 @@
       const encryptedBody = new Uint8Array(iv.length + payload.length);
       encryptedBody.set(iv);
       encryptedBody.set(payload,iv.length);
-      return [path,published.replace(encrypted, (_, open, _group, _payload, close) => open + base64(encryptedBody) + close)];
+      return [path,draft.html.replace(encrypted, (_, open, _group, _payload, close) => open + base64(encryptedBody) + close)];
     })));
     const saved = await commit(files,revision,'更新教程助手页面');
     for (const path of pending.keys()) drafts.delete(path);

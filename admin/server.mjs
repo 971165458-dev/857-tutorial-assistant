@@ -151,8 +151,8 @@ const server = createServer(async (req, res) => {
     if (isRead && ['/editor.js','/online.js','/style.css'].includes(url.pathname)) {
       return reply(200, await readFile(join(admin, url.pathname.slice(1))), types[extname(url.pathname)])
     }
-    if (isRead && url.pathname === '/assets/vendor/marked.umd.js') {
-      return reply(200, await readFile(join(root, 'assets/vendor/marked.umd.js')), types['.js'])
+    if (isRead && ['/assets/vendor/marked.umd.js','/assets/admin-editor/canvas.js','/assets/admin-editor/canvas.css','/assets/admin-editor/tutorial-apple.svg'].includes(url.pathname)) {
+      return reply(200, await readFile(join(root, url.pathname.slice(1))), types[extname(url.pathname)])
     }
     if (isRead && (url.pathname === '/site/profile.png' || /^\/site\/(?:assets|images)\/(?:[\w.-]+\/)*[\w.-]+$/.test(url.pathname))) {
       const type = types[extname(url.pathname)]
@@ -199,7 +199,9 @@ const server = createServer(async (req, res) => {
             const iv = randomBytes(12)
             const cipher = createCipheriv('aes-256-gcm', await keyFor(match[2], head), iv)
             const payload = Buffer.concat([iv, cipher.update(data.markdown), cipher.final(), cipher.getAuthTag()]).toString('base64')
-            next = html.replace(encrypted, (_, open, _group, _payload, close) => open+payload+close)
+            const shell = data.html ?? html
+            if (typeof shell !== 'string' || shell.match(encrypted)?.[2] !== match[2]) throw new Error('加密文章的密码组不能在正文编辑中修改')
+            next = shell.replace(encrypted, (_, open, _group, _payload, close) => open+payload+close)
           }
           if (typeof next !== 'string' || !/^<!doctype html>/i.test(next) || !/<\/html>\s*$/i.test(next)) throw new Error('请输入完整的 HTML 页面')
           if (next === html) return { version:version(next), unchanged:true }
