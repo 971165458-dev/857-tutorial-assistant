@@ -4,20 +4,61 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>今日教程密码 · 857 教程助手</title>
+  <meta name="theme-color" content="#f5edf2">
+  <title>今日文章密码 · 857 教程助手</title>
   <link rel="stylesheet" href="../assets/site.css">
-  <link rel="stylesheet" href="../assets/directory.css">
+  <link rel="stylesheet" href="../assets/passwords.css">
   <script src="../assets/site.js"></script>
   <script src="../assets/ui/browser-guide.js" defer></script>
   <script src="../assets/ui/daily-passwords.js" defer></script>
 </head>
-<body data-page="directory">
-  <main class="account-guide page-guide directory-panel" aria-labelledby="password-title">
-    <h1 id="password-title">今日教程密码</h1>
-    <p>密码按北京时间每天更新一次。</p>
-    <p role="status" data-password-status>正在读取密码…</p>
-    <div class="directory-grid" data-password-groups></div>
-    <a class="guide-back" href="../index.html">返回首页</a>
+<body data-page="passwords">
+  <div class="page-glow glow-one"></div>
+  <div class="page-glow glow-two"></div>
+  <main class="password-shell" aria-labelledby="password-title">
+    <header class="password-hero">
+      <div class="password-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/>
+          <circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>
+        </svg>
+      </div>
+      <div>
+        <h1 id="password-title">今日文章密码</h1>
+        <p>密码每天北京时间 00:00 起自动更新，更新后昨日密码失效。</p>
+      </div>
+    </header>
+
+    <div class="status-bar">
+      <div><span>下次更新</span><strong id="password-countdown">--:--:--</strong></div>
+      <div><span>最近更新</span><strong id="password-updated">读取中…</strong></div>
+    </div>
+
+    <div id="password-error" class="error-message" role="status" hidden>密码读取失败，请稍后刷新页面。</div>
+    <div id="password-grid" class="password-grid" data-password-groups aria-live="polite"></div>
+
+    <template id="password-card-template">
+      <article class="password-card">
+        <div class="card-heading">
+          <div class="group-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="18" height="12" x="3" y="10" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/><circle cx="12" cy="16" r="1"/>
+            </svg>
+          </div>
+          <div><span class="group-label">密码组</span><h2></h2></div>
+        </div>
+        <div class="password-row">
+          <code></code>
+          <button type="button" class="copy-button" aria-label="复制密码">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+            </svg>
+            <span>复制</span>
+          </button>
+        </div>
+      </article>
+    </template>
+    <a class="password-return" href="../index.html">返回首页</a>
   </main>
 </body>
 </html>
