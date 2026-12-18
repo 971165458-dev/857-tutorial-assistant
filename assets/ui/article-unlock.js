@@ -3,12 +3,25 @@
   if (!form || document.documentElement.dataset.inAppBrowser) return;
 
   const status = form.querySelector('[role="status"]');
+  const input = form.querySelector('input[name="password"]');
+  const button = form.querySelector('button[type="submit"]');
   const content = document.querySelector('[data-article-content]');
   const root = new URL('../../', document.currentScript.src);
   const ciphertext = document.getElementById('encrypted-article').textContent.trim();
   const allowed = new Set('a b blockquote br code del div em figcaption figure h1 h2 h3 h4 h5 h6 hr i img li ol p pre section small span strong table tbody td th thead tr ul video iframe'.split(' '));
   const remove = new Set(['script', 'style', 'object', 'embed', 'template', 'noscript']);
   const frames = new Set(['www.youtube.com', 'www.youtube-nocookie.com', 'player.bilibili.com', 'embed.wave.video']);
+  let unlocking = false;
+
+  function updateButton() {
+    button.disabled = unlocking || !input.value;
+    button.textContent = unlocking ? '解锁中…' : '解锁文章';
+  }
+  input.addEventListener('input', () => {
+    status.textContent = '';
+    updateButton();
+  });
+  updateButton();
 
   function safeURL(input) {
     const value = input.trim().replace(/^(?:https?:)?\/\/(?:www\.)?ash857\.cc\.cd(?=\/|$)/i, '');
@@ -76,8 +89,10 @@
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    const button = form.querySelector('button');
-    button.disabled = true;
+    if (!input.value || unlocking) return;
+    unlocking = true;
+    status.textContent = '';
+    updateButton();
     try {
       const password = new FormData(form).get('password');
       const bytes = Uint8Array.from(atob(ciphertext), char => char.charCodeAt(0));
@@ -94,7 +109,8 @@
     } catch {
       status.textContent = '解锁失败，请核对文章密码。';
     } finally {
-      button.disabled = false;
+      unlocking = false;
+      updateButton();
     }
   });
 })();
