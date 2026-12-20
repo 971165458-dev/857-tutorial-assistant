@@ -6,7 +6,13 @@
   const updated = document.getElementById('password-updated');
   const countdown = document.getElementById('password-countdown');
   const error = document.getElementById('password-error');
-  const file = new URL('../../daily-password.json', document.currentScript.src);
+  const localPreview = location.protocol === 'file:';
+  const file = localPreview
+    ? new URL('https://971165458-dev.github.io/857-tutorial-assistant/daily-password.json')
+    : new URL('../../daily-password.json', document.currentScript.src);
+  if (localPreview) {
+    error.textContent = '无法连接线上密码数据，请稍后重试或打开线上密码页。';
+  }
   const groups = new Set(['抖音', '飞机', '推特']);
   const dateInBeijing = value => new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai'}).format(value);
   let lastReadDate = '';
