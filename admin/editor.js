@@ -273,6 +273,7 @@ async function openPage(path) {
     return;
   }
   if (request !== opening) return;
+  byId('delete-article').hidden = !/^articles\/(?!ash[79]\/)[a-z0-9-]+\/index\.html$/.test(path);
   active = { path, version:page.version, encrypted:page.markdown !== undefined, html:page.html };
   pages.querySelector('[aria-current]')?.removeAttribute('aria-current');
   const item = pages.querySelector(`[data-path="${CSS.escape(path)}"]`);
@@ -621,6 +622,73 @@ byId('create-form').addEventListener('submit', async event => {
 window.addEventListener('beforeunload', event => {
   if (dirty || pending || unfinishedCanvas()) event.preventDefault();
 });
+
+// Resolve links relative to each page, including the iOS notice button.
+async function linkedPages(target) {
+  const site = new URL(online ? '../' : '/site/', location.href);
+  const destination = new URL('./', new URL(target, site));
+  const changes = [];
+  for (const {dataset:{path}} of pages.querySelectorAll('.page-link')) {
+    if (/^articles\/[^/]+\//.test(path)) continue;
+    const {html,version} = await api('/api/page?path=' + encodeURIComponent(path));
+    const page = new DOMParser().parseFromString(html, 'text/html');
+    const base = new URL(path, site);
+    let updated = html;
+    let serialize = false;
+    for (const link of page.querySelectorAll('a[href],button[data-ios-target]')) {
+      const value = link.dataset.iosTarget || link.getAttribute('href');
+      if (!URL.canParse(value, base)) continue;
+      const url = new URL(value, base);
+      if (url.origin !== destination.origin ||
+          url.pathname.replace(/\/(index\.html)?$/, '') !== destination.pathname.slice(0,-1)) continue;
+      const row = link.closest('.tutorial-list > li');
+      const entry = row && row.childElementCount === 1 ? row : link;
+      const markup = entry.outerHTML;
+      // Preserve formatting when undoing a new tutorial in the same batch.
+      const inserted = '\n      ' + markup + '\n    ';
+      if (row && updated.includes(inserted + '</ul>')) updated = updated.replace(inserted + '</ul>', '</ul>');
+      else if (updated.includes(markup) && updated.indexOf(markup) === updated.lastIndexOf(markup)) updated = updated.replace(markup, '');
+      else serialize = true;
+      entry.remove();
+    }
+    if (serialize) updated = '<!doctype html>\n' + page.documentElement.outerHTML + '\n';
+    if (updated !== html) changes.push({path,version,html:updated});
+  }
+  return changes;
+}
+
+const deletion = byId('delete-dialog');
+const confirmDelete = byId('delete-confirm');
+byId('delete-article').addEventListener('click', () => {
+  if (!active || submitting) return;
+  byId('delete-name').textContent = byId('title').textContent + '（' + active.path + '）';
+  byId('delete-description').textContent = '将移除文章和列表中的对应入口，放弃这篇文章的未保存修改。' +
+    (online ? '点击「提交到 GitHub」后才会在线上生效。' : autoPublish ? '确认后立即推送到 GitHub。' : '确认后立即删除本机文章。');
+  byId('delete-error').textContent = '';
+  deletion.showModal();
+});
+byId('delete-cancel').onclick = () => deletion.close();
+deletion.oncancel = event => { if (confirmDelete.disabled) event.preventDefault(); };
+confirmDelete.onclick = async () => {
+  const {path,version} = active;
+  confirmDelete.disabled = byId('delete-cancel').disabled = true;
+  try {
+    const changes = await linkedPages(path);
+    const result = await api('/api/tutorial', 'DELETE', {path,version,changes});
+    pending = result.pending ?? pending;
+    dirty = mainUnsaved = visualDirty = false;
+    search.value = '';
+    await loadPages();
+    await openPage('articles/ash7/index.html');
+    deletion.close();
+    showSaved(result, online && pending ? '删除已暂存，提交后生效' : '文章已移除');
+  } catch (error) {
+    byId('delete-error').textContent = error.message;
+  } finally {
+    confirmDelete.disabled = byId('delete-cancel').disabled = false;
+    updateSubmit();
+  }
+};
 
 submitChanges.addEventListener('click', async () => {
   if (submitting) return;

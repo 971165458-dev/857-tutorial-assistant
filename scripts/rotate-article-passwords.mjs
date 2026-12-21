@@ -39,7 +39,10 @@ for (const entry of await readdir(articlesDir, { withFileTypes: true })) {
     throw new Error(`${entry.name} 的正文与记录的密码不匹配`)
   }
 }
-if (!articles.length) throw new Error('找不到加密教程')
+if (!articles.length) {
+  console.log('暂无加密教程，跳过密码轮换')
+  process.exit(0)
+}
 
 if (check || (!initialize && old.rotatedDate === date)) {
   console.log(`已核对 ${articles.length} 篇加密教程的密码与正文`)

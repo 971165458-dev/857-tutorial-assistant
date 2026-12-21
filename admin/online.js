@@ -137,7 +137,7 @@
       method:'POST',
       data:{
         base_tree:parent.tree.sha,
-        tree:Object.entries(files).map(([path, content]) => ({path,content,mode:'100644',type:'blob'})),
+        tree:Object.entries(files).map(([path, content]) => ({path,...(content === null ? {sha:null} : {content}),mode:'100644',type:'blob'})),
       },
       denied:'GitHub 拒绝写入教程文件。请检查 App 的 Contents 写入权限',
     });
@@ -171,7 +171,7 @@
         /^(?:index\.html|(?:articles|contact|navigation|passwords|services)\/index\.html|articles\/[a-z\d-]+\/index\.html|(?:telegram|x|tiktok)\/(?:tutorials\/)?index\.html)$/.test(path));
       await cachedRead('daily-password.json', current);
     }
-    const paths = [...new Set([...current.paths,...drafts.keys()])];
+    const paths = [...new Set([...current.paths,...drafts.keys()])].filter(path => !drafts.get(path)?.deleted);
     return Promise.all(paths.map(async path => {
       const html = drafts.get(path)?.html ?? await cachedRead(path,current);
       return {path,title:html.match(/<title>([^<]*)<\/title>/i)?.[1].split(' · ')[0] || path};
@@ -179,6 +179,7 @@
   }
 
   async function pageDraft(path) {
+    if (drafts.get(path)?.deleted) throw new Error('这篇文章已标记为删除。');
     if (drafts.has(path)) return drafts.get(path);
     const html = await cachedRead(path, snapshot);
     const locked = html.match(encrypted);
@@ -214,6 +215,7 @@
     const files = Object.fromEntries(await Promise.all([...pending].map(async ([path, draft]) => {
       const published = revision === snapshot.revision ? draft.base : await read(path,revision,true);
       if (published !== draft.base) throw new Error('远端页面已有更新，草稿已保留。请核对页面 ' + path + ' 后再提交。');
+      if (draft.deleted) return [path,null];
       if (draft.markdown === undefined) return [path,draft.html];
       const locked = published.match(encrypted);
       const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -226,6 +228,25 @@
     const saved = await commit(files,revision,'更新教程助手页面');
     for (const path of pending.keys()) drafts.delete(path);
     return {commit:saved,pending:drafts.size};
+  }
+
+  async function deleteTutorial({path,version:expected,changes}) {
+    if (!/^articles\/(?!ash[79]\/)[a-z0-9-]+\/index\.html$/.test(path) ||
+        (!snapshot.paths.includes(path) && !drafts.has(path))) throw new Error('该页面不可删除。');
+    const article = await pageDraft(path);
+    if (await version(article.markdown ?? article.html) !== expected) throw new Error('文章已更新，请重新打开。');
+    const updates = await Promise.all(changes.map(async change => {
+      const {base,html} = await pageDraft(change.path);
+      if (await version(html) !== change.version) throw new Error('列表已更新，请重试。');
+      return [change.path, {base,html:change.html}];
+    }));
+    for (const [key,value] of updates) {
+      if (value.html === value.base) drafts.delete(key);
+      else drafts.set(key,value);
+    }
+    if (article.base === null) drafts.delete(path);
+    else drafts.set(path,{base:article.base,deleted:true});
+    return {pending:drafts.size};
   }
 
   async function newTutorial({title, slug, platform}) {
@@ -290,6 +311,7 @@
       const route = new URL(url, location.href);
       if (route.pathname === '/api/pages') return listPages(route.searchParams.has('refresh'));
       if (route.pathname === '/api/page') return editPage(route.searchParams.get('path'),method,data);
+      if (route.pathname === '/api/tutorial' && method === 'DELETE') return deleteTutorial(data);
       if (route.pathname === '/api/tutorial') return newTutorial(data);
       if (route.pathname === '/api/submit' && method === 'POST') return submitDrafts();
       throw new Error('该后台操作不可用。');

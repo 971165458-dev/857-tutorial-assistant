@@ -50,10 +50,13 @@ export async function publishFiles(files, head, headline) {
       branch: { repositoryNameWithOwner:repo, refName:'refs/heads/main' },
       expectedHeadOid: head,
       message: { headline },
-      fileChanges: { additions: Object.entries(files).map(([path, contents]) => ({
-        path,
-        contents: Buffer.from(contents).toString('base64'),
-      })) },
+      fileChanges: {
+        deletions: Object.entries(files).filter(([,value]) => value === null).map(([path]) => ({path})),
+        additions: Object.entries(files).filter(([,value]) => value !== null).map(([path, contents]) => ({
+          path,
+          contents: Buffer.from(contents).toString('base64'),
+        })),
+      },
     } },
   })
   const commit = response && JSON.parse(response).data?.createCommitOnBranch?.commit

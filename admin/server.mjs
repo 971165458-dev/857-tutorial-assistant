@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { createHash, randomBytes, createCipheriv, createDecipheriv } from 'node:crypto'
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { branchHead, publishFiles, readPublishedFile } from './github.mjs'
@@ -20,10 +20,14 @@ const encode = text => text.replace(/[&<>"]/g, char => ({ '&':'&amp;', '<':'&lt;
 
 async function pages() {
   const articles = await readdir(join(root, 'articles'), { withFileTypes: true })
+  const entries = await Promise.all(articles.filter(entry => entry.isDirectory() && /^[a-z\d-]+$/.test(entry.name)).map(async entry => {
+    const folder = 'articles/' + entry.name
+    return (await readdir(join(root,folder))).includes('index.html') ? folder + '/index.html' : null
+  }))
   return [
     'index.html','navigation/index.html','services/index.html','contact/index.html','passwords/index.html','articles/index.html',
     ...[...platforms].flatMap(platform => [platform+'/index.html',platform+'/tutorials/index.html']),
-    ...articles.filter(entry => entry.isDirectory() && /^[a-z\d-]+$/.test(entry.name)).map(entry => 'articles/'+entry.name+'/index.html'),
+    ...entries.filter(Boolean),
   ]
 }
 
@@ -38,6 +42,13 @@ async function saveFiles(files, head, message) {
   try {
     for (const [path, contents] of Object.entries(files)) {
       const file = join(root, path)
+      if (contents === null) {
+        await rm(file, {force:true})
+        await rmdir(dirname(file)).catch(error => {
+          if (!['ENOENT','ENOTEMPTY'].includes(error.code)) throw error
+        })
+        continue
+      }
       await mkdir(dirname(file), { recursive:true })
       await replaceFile(file, contents)
     }
@@ -212,6 +223,30 @@ const server = createServer(async (req, res) => {
         mutations = save.catch(() => {})
         return reply(200, await save)
       }
+    }
+
+    if (req.method === 'DELETE' && url.pathname === '/api/tutorial') {
+      const data = await body(req)
+      const remove = mutations.then(async () => {
+        const allowed = await pages()
+        if (!allowed.includes(data.path) || !/^articles\/(?!ash[79]\/)[a-z0-9-]+\/index\.html$/.test(data.path)) {
+          throw new Error('该页面不可删除')
+        }
+        const head = autoPublish ? await branchHead() : null
+        if (version(await readPage(data.path,head)) !== data.version) throw new Error('文章已更新，请重新打开')
+        const files = {}
+        for (const change of data.changes) {
+          if (!allowed.includes(change.path) || /^articles\/[^/]+\//.test(change.path) ||
+              typeof change.html !== 'string' || version(await readPage(change.path,head)) !== change.version) {
+            throw new Error('列表已更新，请重试')
+          }
+          files[change.path] = change.html
+        }
+        files[data.path] = null
+        return saveFiles(files,head,'删除教程 ' + data.path)
+      })
+      mutations = remove.catch(() => {})
+      return reply(200,await remove)
     }
 
     if (req.method === 'POST' && url.pathname === '/api/tutorial') {
