@@ -81,6 +81,7 @@ function newTutorial(title, parent) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/jpeg" sizes="128x128" href="../../assets/logo.jpg">
   <title>${title} · 857 教程助手</title>
   <link rel="stylesheet" href="../../assets/site.css">
   <link rel="stylesheet" href="../../assets/directory.css">
@@ -151,7 +152,7 @@ const server = createServer(async (req, res) => {
     if (isRead && ['/editor.js','/online.js','/style.css'].includes(url.pathname)) {
       return reply(200, await readFile(join(admin, url.pathname.slice(1))), types[extname(url.pathname)])
     }
-    if (isRead && ['/assets/vendor/marked.umd.js','/assets/admin-editor/canvas.js','/assets/admin-editor/canvas.css','/assets/admin-editor/tutorial-apple.svg'].includes(url.pathname)) {
+    if (isRead && ['/assets/logo.jpg','/assets/vendor/marked.umd.js','/assets/admin-editor/canvas.js','/assets/admin-editor/canvas.css','/assets/admin-editor/tutorial-apple.svg'].includes(url.pathname)) {
       return reply(200, await readFile(join(root, url.pathname.slice(1))), types[extname(url.pathname)])
     }
     if (isRead && (url.pathname === '/site/profile.png' || /^\/site\/(?:assets|images)\/(?:[\w.-]+\/)*[\w.-]+$/.test(url.pathname))) {

@@ -248,6 +248,12 @@
     item.append(link);
     list.append(item);
     page.title = title + ' · 857 教程助手';
+    const icon = page.querySelector('link[rel="icon"]') ?? page.createElement('link');
+    icon.rel = 'icon';
+    icon.type = 'image/jpeg';
+    icon.setAttribute('sizes', '128x128');
+    icon.href = '../../assets/logo.jpg';
+    page.head.append(icon);
     page.body.dataset.page = 'directory';
     const stylesheet = page.createElement('link');
     stylesheet.rel = 'stylesheet';
