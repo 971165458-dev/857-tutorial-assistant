@@ -33,6 +33,10 @@
     if (value.startsWith('/#')) return new URL(value.slice(2) + '/index.html', root);
     if (value.startsWith('/') && !value.startsWith('//')) return new URL(value.slice(1), root);
     if (value.startsWith('#')) return new URL(value, window.location.href);
+    if (/^(?:\.\.?\/)+[^/]/.test(value)) {
+      const resolved = new URL(value, window.location.href);
+      return resolved.href.startsWith(root.href) ? resolved : null;
+    }
     if (!/^(https?:|mailto:)/i.test(value)) return null;
     try { return new URL(value); } catch { return null; }
   }

@@ -376,7 +376,12 @@ function identify(token: Token): Omit<TutorialBlock, 'separator'> {
 export function readTutorial(source: string): TutorialDocument {
     const normalized = source.replace(/\r\n?/g, '\n')
     const newline = source.includes('\r\n') && !source.replace(/\r\n/g, '').includes('\n') ? '\r\n' : '\n'
-    const tokens = marked.lexer(normalized)
+    const tokens = marked.lexer(normalized).flatMap(token => {
+        if (token.type !== 'html') return [token]
+        // Existing standalone tutorials put their horizontal rule and following HTML section in one Marked token.
+        const split = /^(<hr\s*\/?>\n+)(<[a-z][\s\S]*)$/i.exec(token.raw)
+        return split ? [{ ...token, raw: split[1] }, { ...token, raw: split[2] }] : [token]
+    })
     const document: TutorialDocument = { leading: '', newline, blocks: [] }
 
     // Marked can fold reference definitions into a separate table or normalize whitespace.
@@ -411,6 +416,7 @@ export function canUseTutorialUrl(value: string, kind: 'link' | 'button' | 'imag
     if ((kind === 'image' || kind === 'poster') && /^local-image:[a-z\d-]+$/i.test(url)) return true
     if ((kind === 'image' || kind === 'poster') && /^data:image\/(?:png|jpeg|webp|gif);base64,[a-z\d+/]+=*$/i.test(url)) return true
     if (url.startsWith('/') && !url.startsWith('//')) return true
+    if (/^(?:\.\.?\/)+[^/]/.test(url)) return true
     if ((kind === 'button' || kind === 'link') && url.startsWith('#')) return true
     if (!/^https?:\/\//i.test(url)) return false
     try {

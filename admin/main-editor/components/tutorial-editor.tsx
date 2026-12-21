@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ElementType, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { marked } from 'marked'
 import { ArrowDown, ArrowUp, ImagePlus, LayoutTemplate, Link2, MessageSquare, Minus, Pencil, Text, Trash2, Type, Video } from 'lucide-react'
 import {
     canUseTutorialUrl, isSectionButtonReady, linkTutorialText, paintTutorialText, placeTutorialBlock, readTutorial, remapTutorialColors,
@@ -36,6 +37,55 @@ function mediaKind(kind: TutorialBlockKind): MediaKind | undefined {
 
 function isImage(kind?: MediaKind) {
     return kind === 'image' || kind === 'poster'
+}
+
+function OriginalContentPreview({ content, resolveMedia }: {
+    content: string
+    resolveMedia: (url: string) => string
+}) {
+    const frame = useRef<HTMLIFrameElement>(null)
+    const observer = useRef<ResizeObserver | null>(null)
+    const [height, setHeight] = useState(100)
+    const parsed = new DOMParser().parseFromString(marked.parse(content) as string, 'text/html')
+    for (const node of parsed.querySelectorAll('script, meta, base, link, object, embed, iframe')) node.remove()
+    for (const image of parsed.querySelectorAll('img[src]')) {
+        image.setAttribute('src', resolveMedia(image.getAttribute('src') ?? ''))
+        image.removeAttribute('loading')
+    }
+    const documentSource = new DOMParser().parseFromString('<!doctype html><html><head></head><body><article class="article-content"></article></body></html>', 'text/html')
+    const policy = documentSource.createElement('meta')
+    policy.httpEquiv = 'Content-Security-Policy'
+    policy.content = "default-src 'none'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; form-action 'none'"
+    documentSource.head.append(policy)
+    for (const file of ['/assets/site.css', '/assets/directory.css']) {
+        const css = documentSource.createElement('link')
+        css.rel = 'stylesheet'
+        css.href = resolveMedia(file)
+        documentSource.head.append(css)
+    }
+    const style = documentSource.createElement('style')
+    style.textContent = 'html,body {margin:0;padding:0;min-height:0;background:transparent} body {display:block} .article-content {display:flow-root} .article-content > :first-child {margin-top:0} .article-content > :last-child {margin-bottom:0}'
+    documentSource.head.append(style)
+    documentSource.querySelector('article')!.innerHTML = parsed.body.innerHTML
+    const srcDoc = '<!doctype html>' + documentSource.documentElement.outerHTML
+
+    useEffect(() => () => observer.current?.disconnect(), [])
+
+    function measure() {
+        const doc = frame.current?.contentDocument
+        const article = doc?.querySelector('article')
+        if (!doc || !article) return
+        doc.addEventListener('click', event => event.preventDefault())
+        doc.addEventListener('submit', event => event.preventDefault())
+        observer.current?.disconnect()
+        const resize = () => setHeight(Math.max(64, Math.ceil(article.getBoundingClientRect().height) + 2))
+        observer.current = new ResizeObserver(resize)
+        observer.current.observe(article)
+        resize()
+    }
+
+    return <iframe ref={frame} title="原有内容预览" sandbox="allow-same-origin" className="block w-full border-0"
+        srcDoc={srcDoc} onLoad={measure} style={{ height }} />
 }
 
 function Editable({ as: Tag = 'div', value, label, editable = false, multiline = false, className = '', color, align, onChange }: {
@@ -570,10 +620,12 @@ export function TutorialEditor({
                                             : <span className="tutorial-section-icon text-sm">上传图标</span>)
                                         : <div className="tutorial-section-icon" aria-hidden="true">{sectionIcons[icon].glyph}</div>)}
                                 </div>}
-                                {block.kind === 'source' && (selected
-                                    ? <textarea aria-label="原有内容" className="textarea textarea-bordered w-full resize-y font-mono"
-                                        rows={6} value={block.text} onChange={event => changeText(event.target.value)} />
-                                    : <div className="prose max-w-none"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>{block.text}</ReactMarkdown></div>)}
+                                {block.kind === 'source' && <>
+                                    {resolveMedia ? <OriginalContentPreview content={block.text} resolveMedia={resolveMedia} />
+                                        : <div className="prose max-w-none"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>{block.text}</ReactMarkdown></div>}
+                                    {selected && <textarea aria-label="原有内容" className="textarea textarea-bordered w-full resize-y font-mono"
+                                        rows={6} value={block.text} onChange={event => changeText(event.target.value)} />}
+                                </>}
                                 {!layout && kind && isImage(kind) && image}
                                 {kind && !isImage(kind) && <Editable as="span" label={kind === 'button' ? '按钮文字' : '链接文字'} value={block.text} editable={selected}
                                     className={kind === 'button' ? 'inline-flex rounded-lg bg-primary px-4 py-2 font-semibold text-primary-content' : 'font-semibold text-primary underline'}
