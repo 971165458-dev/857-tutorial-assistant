@@ -78,7 +78,7 @@ async function loadPages(refresh = false) {
     button.dataset.path = path;
     button.textContent = parser.parseFromString(title, 'text/html').body.textContent;
     const group = /^articles\/[^/]+\//.test(path) ? '教程文章' :
-      /^(telegram|x|tiktok)\//.test(path) ? '引导与列表' : '站点页面';
+      path === 'articles/downloads.html' || /^(telegram|x|tiktok)\//.test(path) ? '引导与列表' : '站点页面';
     groups[group].push(button);
   }
   pages.replaceChildren(...Object.entries(groups).map(([name, buttons]) => {

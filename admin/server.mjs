@@ -25,7 +25,7 @@ async function pages() {
     return (await readdir(join(root,folder))).includes('index.html') ? folder + '/index.html' : null
   }))
   return [
-    'index.html','navigation/index.html','services/index.html','contact/index.html','passwords/index.html','articles/index.html',
+    'index.html','navigation/index.html','services/index.html','contact/index.html','passwords/index.html','articles/index.html','articles/downloads.html',
     ...[...platforms].flatMap(platform => [platform+'/index.html',platform+'/tutorials/index.html']),
     ...entries.filter(Boolean),
   ]

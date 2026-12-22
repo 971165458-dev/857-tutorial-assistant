@@ -168,7 +168,7 @@
     if (!current.paths || refresh) {
       const {tree} = await request(repo + '/git/trees/' + current.revision + '?recursive=1');
       current.paths = tree.map(item => item.path).filter(path =>
-        /^(?:index\.html|(?:articles|contact|navigation|passwords|services)\/index\.html|articles\/[a-z\d-]+\/index\.html|(?:telegram|x|tiktok)\/(?:tutorials\/)?index\.html)$/.test(path));
+        /^(?:index\.html|articles\/downloads\.html|(?:articles|contact|navigation|passwords|services)\/index\.html|articles\/[a-z\d-]+\/index\.html|(?:telegram|x|tiktok)\/(?:tutorials\/)?index\.html)$/.test(path));
       await cachedRead('daily-password.json', current);
     }
     const paths = [...new Set([...current.paths,...drafts.keys()])].filter(path => !drafts.get(path)?.deleted);

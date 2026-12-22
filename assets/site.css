@@ -582,3 +582,22 @@ body[data-page="home"] {
 }
 
 .guide-links a[aria-current="page"] { background: var(--accent-tint); }
+
+.download-entry {
+  flex-direction: row;
+  gap: 8px;
+  min-height: 46px;
+  margin-top: 16px;
+  padding: 10px;
+  color: var(--accent-hover);
+  background: var(--accent-tint);
+  border-color: var(--panel-border);
+}
+
+.download-options {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+body[data-page="device"] .download-options .account-name {
+  min-height: 0;
+}
