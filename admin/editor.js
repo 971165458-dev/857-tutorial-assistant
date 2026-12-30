@@ -922,3 +922,53 @@ if (online) {
 } else {
   start().catch(error => { status.textContent = error.message; });
 }
+
+const navigationDialog = byId('navigation-dialog');
+const navigationForm = byId('navigation-form');
+const navigationStatus = byId('navigation-status');
+const navigationSave = navigationForm.querySelector('[type=submit]');
+const navigationCancel = byId('navigation-cancel');
+let navigationVersion;
+navigationSave.textContent = online ? '保留草稿' : autoPublish ? '保存并推送' : '保存导航';
+byId('navigation-settings').onclick = async () => {
+  if (submitting) return;
+  navigationForm.reset();
+  navigationStatus.textContent = '';
+  navigationSave.disabled = true;
+  navigationDialog.showModal();
+  try {
+    const {links,version} = await api('/api/navigation');
+    navigationVersion = version;
+    for (const input of navigationForm.querySelectorAll('input')) input.value = links[input.name] ?? '';
+    navigationSave.disabled = false;
+  } catch (error) {
+    navigationStatus.textContent = error.message;
+  }
+};
+navigationCancel.onclick = () => navigationDialog.close();
+navigationDialog.oncancel = event => { if (navigationCancel.disabled) event.preventDefault(); };
+navigationForm.onsubmit = async event => {
+  event.preventDefault();
+  const links = {};
+  for (const input of navigationForm.querySelectorAll('input')) {
+    const value = input.value.trim();
+    if (!value || !isWebAddress(value) || /[\s\\]/.test(value)) {
+      navigationStatus.textContent = input.labels[0].textContent + '：请填写有效的 HTTP、HTTPS 网址或站内路径。';
+      input.focus();
+      return;
+    }
+    links[input.name] = value;
+  }
+  navigationSave.disabled = navigationCancel.disabled = true;
+  try {
+    const result = await api('/api/navigation','PUT',{version:navigationVersion,links});
+    pending = result.pending ?? pending;
+    updateSubmit();
+    navigationDialog.close();
+    showSaved(result, online ? '导航已暂存，点击「提交到 GitHub」后生效' : '导航已保存');
+  } catch (error) {
+    navigationStatus.textContent = error.message;
+  } finally {
+    navigationSave.disabled = navigationCancel.disabled = false;
+  }
+};

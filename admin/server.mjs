@@ -98,8 +98,8 @@ function newTutorial(title, parent) {
   <link rel="stylesheet" href="../../assets/directory.css?v=copy-2">
   <script src="../../assets/site.js?v=copy-2"></script>
   <script src="../../assets/ui/browser-guide.js" defer></script>
-  <script src="../../assets/ui/contact-navigation.js" defer></script>
-  <script src="../../assets/ui/resource-navigation.js" defer></script>
+  <script src="../../assets/ui/contact-navigation.js?v=links-1" defer></script>
+  <script src="../../assets/ui/resource-navigation.js?v=links-1" defer></script>
 </head>
 <body data-page="directory">
   <main class="account-guide page-guide directory-panel" aria-labelledby="directory-title">
@@ -180,6 +180,22 @@ const server = createServer(async (req, res) => {
     }
     if (!url.pathname.startsWith('/api/') || req.headers['x-editor-token'] !== token) return reply(403, { error:'无法访问' })
     if (!isRead && req.headers.origin !== 'http://' + host) return reply(403, { error:'请求来源无效' })
+
+    if (url.pathname === '/api/navigation' && (isRead || req.method === 'PUT')) {
+      const config = 'assets/navigation.json'
+      const data = isRead ? null : await body(req)
+      const operation = mutations.then(async () => {
+        const head = autoPublish ? await branchHead() : null
+        const current = await readPage(config,head)
+        if (isRead) return {links:JSON.parse(current),version:version(current)}
+        if (data.version !== version(current)) throw new Error('导航已更新，请重新打开。')
+        const next = JSON.stringify(data.links,null,2) + '\n'
+        if (next === current) return {unchanged:true}
+        return saveFiles({[config]:next},head,'更新教程助手导航链接')
+      })
+      mutations = operation.catch(() => {})
+      return reply(200,await operation)
+    }
 
     if (isRead && url.pathname === '/api/pages') {
       const list = await Promise.all((await pages()).map(async path => {

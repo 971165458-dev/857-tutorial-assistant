@@ -12,6 +12,7 @@
   let fetchingAccess;
   let snapshot;
   const drafts = new Map();
+  const navPath = 'assets/navigation.json';
 
   async function request(route, {method = 'GET', raw = false, data, allowMissing = false, authorization, denied} = {}) {
     const response = await fetch(github + route, {
@@ -170,8 +171,9 @@
       current.paths = tree.map(item => item.path).filter(path =>
         /^(?:index\.html|articles\/downloads\.html|(?:articles|contact|navigation|passwords|services)\/index\.html|articles\/[a-z\d-]+\/index\.html|(?:telegram|x|tiktok)\/(?:index|tutorials\/(?:index|ios))\.html)$/.test(path));
       await cachedRead('daily-password.json', current);
+      if (tree.some(item => item.path === navPath)) await cachedRead(navPath,current);
     }
-    const paths = [...new Set([...current.paths,...drafts.keys()])].filter(path => !drafts.get(path)?.deleted);
+    const paths = [...new Set([...current.paths,...drafts.keys()])].filter(path => path !== navPath && !drafts.get(path)?.deleted);
     return Promise.all(paths.map(async path => {
       const html = drafts.get(path)?.html ?? await cachedRead(path,current);
       return {path,title:html.match(/<title>([^<]*)<\/title>/i)?.[1].split(' · ')[0] || path};
@@ -435,6 +437,16 @@
     },
     async api(url, method, data) {
       const route = new URL(url, location.href);
+      if (route.pathname === '/api/navigation') {
+        const base = await cachedRead(navPath,snapshot);
+        const html = drafts.get(navPath)?.html ?? base;
+        if (method === 'GET') return {links:JSON.parse(html),version:await version(html)};
+        if (method !== 'PUT' || data.version !== await version(html)) throw new Error('导航已更新，请重新打开。');
+        const next = JSON.stringify(data.links,null,2) + '\n';
+        if (next === base) drafts.delete(navPath);
+        else drafts.set(navPath,{base,html:next});
+        return {pending:drafts.size,unchanged:next === html};
+      }
       if (route.pathname === '/api/protection') return protection(route.searchParams.get('path'),method,data);
       if (route.pathname === '/api/pages') return listPages(route.searchParams.has('refresh'));
       if (route.pathname === '/api/page') return editPage(route.searchParams.get('path'),method,data);

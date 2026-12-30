@@ -151,3 +151,11 @@ dialog .actions { justify-content: flex-end; }
 
 #copy-setting { display: inline-flex; align-items: center; gap: 7px; padding: 8px 10px; cursor: pointer; font-weight: 600; }
 #allow-copy { width: 16px; height: 16px; margin: 0; accent-color: var(--primary); cursor: pointer; }
+#navigation-dialog { width: min(580px, calc(100% - 24px)); max-height: 90dvh; }
+#navigation-dialog fieldset { margin: 14px 0; padding: 12px; border: 1px solid var(--border); border-radius: 12px; min-width: 0; }
+#navigation-dialog legend { color: var(--primary); font-weight: 700; padding: 0 6px; }
+#navigation-dialog label { grid-template-columns: 76px minmax(0,1fr); align-items: center; margin-bottom: 8px; }
+#navigation-dialog label:last-child { margin-bottom: 0; }
+#navigation-dialog input { min-width: 0; }
+#navigation-dialog p { color: var(--muted); }
+#navigation-dialog #navigation-status:not(:empty) { color: #a32424; margin-bottom: 10px; }
