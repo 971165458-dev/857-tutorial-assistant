@@ -52,7 +52,9 @@ function selectElement(element) {
   selected?.removeAttribute('data-admin-selected');
   selected = element;
   if (selected) selected.dataset.adminSelected = '';
+  guideEditor.hidden = true;
   removeGuide.disabled = !guideOption(selected);
+  updateMenuActions();
 }
 
 async function api(url, method = 'GET', data) {
@@ -70,13 +72,19 @@ async function api(url, method = 'GET', data) {
 async function loadPages(refresh = false) {
   const list = await api(refresh ? '/api/pages?refresh=1' : '/api/pages');
   const parser = new DOMParser();
-  const groups = { '教程文章': [], '引导与列表': [], '站点页面': [] };
+  const groups = { '教程文章': [], '三级菜单': [], '引导与列表': [], '站点页面': [] };
   for (const { title, path } of list) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'page-link';
     button.dataset.path = path;
     button.textContent = parser.parseFromString(title, 'text/html').body.textContent;
+    if (path.includes('/tutorials/')) {
+      const platform = {telegram:'Telegram',x:'X',tiktok:'TikTok'}[path.split('/')[0]];
+      button.textContent = platform + ' · ' + (path.endsWith('/ios.html') ? '苹果' : '安卓(鸿蒙)');
+      groups['三级菜单'].push(button);
+      continue;
+    }
     const group = /^articles\/[^/]+\//.test(path) ? '教程文章' :
       path === 'articles/downloads.html' || /^(telegram|x|tiktok)\//.test(path) ? '引导与列表' : '站点页面';
     groups[group].push(button);
@@ -89,6 +97,9 @@ async function loadPages(refresh = false) {
     section.append(heading, ...buttons);
     return section;
   }));
+  byId('menu-article').replaceChildren(new Option('自定义链接', ''), ...groups['教程文章'].map(
+    button => new Option(button.textContent, '../../' + button.dataset.path)
+  ));
   filterPages();
 }
 
@@ -307,6 +318,7 @@ function showSaved(result, localMessage) {
 preview.addEventListener('load', () => {
   const doc = preview.contentDocument;
   guideActions.hidden = !visual || !guideList();
+  updateMenuActions();
   doc.addEventListener('input', markDirty);
   doc.addEventListener('click', event => {
     if (event.target.closest('a, button')) event.preventDefault();
@@ -336,12 +348,58 @@ function isWebAddress(value) {
     ['http:', 'https:'].includes(new URL(value, location.href).protocol);
 }
 
-byId('add-guide-option').addEventListener('click', () => {
+function updateMenuActions() {
+  const menu = guideList()?.matches('ul');
+  const row = menu && guideOption(selected)?.closest('li');
+  for (const id of ['edit-menu','menu-up','menu-down']) byId(id).hidden = !menu;
+  byId('edit-menu').disabled = !row;
+  byId('menu-up').disabled = !row || !row.previousElementSibling;
+  byId('menu-down').disabled = !row || !row.nextElementSibling;
+  byId('add-guide-option').textContent = menu ? '新增菜单项' : '新增引导按钮';
+  removeGuide.textContent = menu ? '移除菜单项' : '删除选中按钮';
+  removeGuide.title = menu ? '只移除入口，保留教程文章' : '';
+}
+
+function moveMenuItem(up) {
+  const row = guideOption(selected)?.closest('li');
+  if (!row) return;
+  const neighbor = up ? row.previousElementSibling : row.nextElementSibling;
+  if (!neighbor) return;
+  finishTextEdit();
+  if (up) neighbor.before(row);
+  else neighbor.after(row);
+  selected.scrollIntoView({block:'nearest'});
+  updateMenuActions();
+  markDirty();
+}
+byId('menu-up').onclick = () => moveMenuItem(true);
+byId('menu-down').onclick = () => moveMenuItem(false);
+
+const articlePicker = byId('menu-article');
+articlePicker.onchange = () => {
+  guideEditor.elements.link.value = articlePicker.value;
+  if (articlePicker.value) guideEditor.elements.name.value = articlePicker.selectedOptions[0].textContent;
+};
+guideEditor.elements.link.oninput = () => { articlePicker.value = ''; };
+
+function showGuideForm(editing) {
+  finishTextEdit();
   guideEditor.reset();
+  byId('menu-article-label').hidden = !guideList().matches('ul');
+  guideEditor.dataset.mode = editing ? 'edit' : 'add';
+  guideEditor.querySelector('[type="submit"]').textContent = editing ? '应用到预览' : '添加到预览';
+  if (editing) {
+    guideEditor.elements.name.value = selected.textContent.trim();
+    guideEditor.elements.link.value = selected.getAttribute('href') || '';
+    articlePicker.value = guideEditor.elements.link.value;
+    if (articlePicker.selectedIndex < 0) articlePicker.value = '';
+  }
   byId('guide-error').textContent = '';
   guideEditor.hidden = false;
   guideEditor.elements.name.focus();
-});
+}
+byId('edit-menu').onclick = () => showGuideForm(true);
+byId('add-guide-option').onclick = () => showGuideForm(false);
 byId('cancel-guide-option').addEventListener('click', () => {
   guideEditor.hidden = true;
   byId('add-guide-option').focus();
@@ -357,10 +415,14 @@ guideEditor.addEventListener('submit', event => {
     return;
   }
   const doc = list.ownerDocument;
-  const option = doc.createElement('a');
-  option.className = 'account-option';
+  const editing = guideEditor.dataset.mode === 'edit';
+  const option = editing ? guideOption(selected) : doc.createElement('a');
+  if (!option) return;
+  option.classList.add('account-option');
   option.setAttribute('href', link);
-  if (list.matches('ul')) {
+  if (editing) {
+    option.textContent = name;
+  } else if (list.matches('ul')) {
     const item = doc.createElement('li');
     option.textContent = name;
     item.append(option);

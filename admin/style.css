@@ -113,7 +113,7 @@ button:disabled { cursor: default; opacity: .56; }
   background: #f6f9fd;
 }
 #card-editor label, #guide-editor label { display: grid; gap: 4px; font-weight: 600; }
-#card-editor input, #guide-editor input { width: 100%; min-width: 0; font-weight: 400; }
+#card-editor input, #guide-editor input, #guide-editor select { width: 100%; min-width: 0; font-weight: 400; }
 #card-editor button { justify-self: start; }
 #card-error, #guide-error { grid-column: 1 / -1; color: #a32424; }
 #card-error:empty, #guide-error:empty { display: none; }

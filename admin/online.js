@@ -168,7 +168,7 @@
     if (!current.paths || refresh) {
       const {tree} = await request(repo + '/git/trees/' + current.revision + '?recursive=1');
       current.paths = tree.map(item => item.path).filter(path =>
-        /^(?:index\.html|articles\/downloads\.html|(?:articles|contact|navigation|passwords|services)\/index\.html|articles\/[a-z\d-]+\/index\.html|(?:telegram|x|tiktok)\/(?:tutorials\/)?index\.html)$/.test(path));
+        /^(?:index\.html|articles\/downloads\.html|(?:articles|contact|navigation|passwords|services)\/index\.html|articles\/[a-z\d-]+\/index\.html|(?:telegram|x|tiktok)\/(?:index|tutorials\/(?:index|ios))\.html)$/.test(path));
       await cachedRead('daily-password.json', current);
     }
     const paths = [...new Set([...current.paths,...drafts.keys()])].filter(path => !drafts.get(path)?.deleted);
@@ -249,13 +249,13 @@
     return {pending:drafts.size};
   }
 
-  async function newTutorial({title, slug, platform}) {
+  async function newTutorial({title, slug, platform, device = 'both'}) {
     title = title.trim();
-    if (!title || !/^[a-z\d][a-z\d-]{0,62}$/.test(slug) || !groups.includes(platform)) {
+    if (!title || !/^[a-z\d][a-z\d-]{0,62}$/.test(slug) || !groups.includes(platform) || !['both','android','ios'].includes(device)) {
       throw new Error('请填写标题、英文路径和所属平台。');
     }
     const path = 'articles/' + slug + '/index.html';
-    const parent = platform + '/tutorials/index.html';
+    const parent = platform + '/tutorials/' + (device === 'ios' ? 'ios' : 'index') + '.html';
     if (snapshot.paths.includes(path) || drafts.has(path)) throw new Error('这个教程路径已存在。');
     const {base,html:listing} = await pageDraft(parent);
     const page = new DOMParser().parseFromString(listing,'text/html');
@@ -288,10 +288,21 @@
     article.textContent = '请编辑教程正文。';
     const back = main.querySelector('.guide-back');
     back.href = '../../' + parent;
-    const updatedList = listing.replace(/(<ul class="tutorial-list">[\s\S]*?)(<\/ul>)/, (_, start, end) => start + '\n      ' + item.outerHTML + '\n    ' + end);
+    const appendItem = html => {
+      const updated = html.replace(/(<ul class="tutorial-list">[\s\S]*?)(<\/ul>)/, (_, start, end) => start + '\n      ' + item.outerHTML + '\n    ' + end);
+      if (updated === html) throw new Error('找不到平台教程列表。');
+      return updated;
+    };
+    const updates = new Map([[parent,{base,html:appendItem(listing)}]]);
+    if (device === 'both') {
+      const ios = platform + '/tutorials/ios.html';
+      const other = await pageDraft(ios);
+      updates.set(ios,{base:other.base,html:appendItem(other.html)});
+      back.href = '../../' + platform + '/index.html';
+    }
     list.replaceWith(article);
     drafts.set(path,{base:null,html:'<!doctype html>\n' + page.documentElement.outerHTML + '\n'});
-    drafts.set(parent,{base,html:updatedList});
+    for (const [key,value] of updates) drafts.set(key,value);
     return {path,pending:drafts.size};
   }
 

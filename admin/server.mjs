@@ -26,7 +26,7 @@ async function pages() {
   }))
   return [
     'index.html','navigation/index.html','services/index.html','contact/index.html','passwords/index.html','articles/index.html','articles/downloads.html',
-    ...[...platforms].flatMap(platform => [platform+'/index.html',platform+'/tutorials/index.html']),
+    ...[...platforms].flatMap(platform => [platform+'/index.html',platform+'/tutorials/index.html',platform+'/tutorials/ios.html']),
     ...entries.filter(Boolean),
   ]
 }
@@ -120,26 +120,31 @@ async function createTutorial(data) {
   }
   const path = 'articles/' + slug + '/index.html'
   const directory = dirname(join(root, path))
-  const indexPath = platform + '/tutorials/index.html'
+  const menus = {android:['index'],ios:['ios'],both:['index','ios']}[data.device ?? 'both']
+  if (!Array.isArray(menus)) throw new Error('请选择所属系统')
   const head = autoPublish ? await branchHead() : null
-  const index = await readPage(indexPath, head)
   if (autoPublish && await readPublishedFile(path, head) !== null) throw new Error('这个教程路径已存在')
-  const marker = '</ul>'
-  const listStart = index.indexOf('<ul class="tutorial-list">')
-  const listEnd = listStart < 0 ? -1 : index.indexOf(marker, listStart)
-  if (listEnd < 0) throw new Error('找不到平台教程列表')
   const name = encode(title)
   const item = `<li><a class="account-option" href="../../${path}">${name}</a></li>\n    `
-  const files = {
-    [path]:newTutorial(name, '../../'+platform+'/tutorials/index.html'),
-    [indexPath]:index.slice(0, listEnd) + item + index.slice(listEnd),
+  const back = menus.length > 1 ? platform + '/index.html' : platform + '/tutorials/' + menus[0] + '.html'
+  const files = { [path]:newTutorial(name, '../../'+back) }
+  const originals = {}
+  for (const menu of menus) {
+    const indexPath = platform + '/tutorials/' + menu + '.html'
+    const index = await readPage(indexPath, head)
+    const start = index.indexOf('<ul class="tutorial-list">')
+    const end = index.indexOf('</ul>', start)
+    if (start < 0 || end < 0) throw new Error('找不到平台教程列表')
+    originals[indexPath] = index
+    files[indexPath] = index.slice(0,end) + item + index.slice(end)
   }
   if (autoPublish) return { path, ...await saveFiles(files, head, '新增教程 ' + slug) }
   await mkdir(directory)
   try {
     await writeFile(join(root, path), files[path], { flag:'wx' })
-    await replaceFile(join(root, indexPath), files[indexPath])
+    for (const key of Object.keys(originals)) await replaceFile(join(root,key),files[key])
   } catch (error) {
+    for (const [key,html] of Object.entries(originals)) await replaceFile(join(root,key),html)
     await rm(directory, { recursive:true, force:true })
     throw error
   }
