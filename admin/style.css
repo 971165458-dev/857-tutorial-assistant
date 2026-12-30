@@ -148,3 +148,6 @@ dialog .actions { justify-content: flex-end; }
 #password-dialog #password-article { font-weight: 600; color: var(--primary); }
 #password-dialog #password-error { color: #a32424; }
 #password-dialog select { min-width: 0; width: 100%; }
+
+#copy-setting { display: inline-flex; align-items: center; gap: 7px; padding: 8px 10px; cursor: pointer; font-weight: 600; }
+#allow-copy { width: 16px; height: 16px; margin: 0; accent-color: var(--primary); cursor: pointer; }

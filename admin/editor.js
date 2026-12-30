@@ -188,9 +188,10 @@ function showMode() {
   const article = /^articles\/[^/]+\/index\.html$/.test(active.path);
   mainModeButton.hidden = !article;
   mainModeButton.textContent = mainMode ? '页面预览' : '主站编辑';
+  byId('save').textContent = mainMode && !online ? '保存设置' : online ? '保留草稿' : '保存页面';
   mainCanvas.hidden = !mainMode;
   byId('mode').hidden = mainMode;
-  byId('save').hidden = mainMode;
+  byId('save').hidden = mainMode && online;
   if (mainMode) {
     source.hidden = byId('stage').hidden = byId('toolbar').hidden = true;
     guideActions.hidden = guideEditor.hidden = cardEditor.hidden = true;
@@ -284,6 +285,8 @@ async function openPage(path) {
     return;
   }
   if (request !== opening) return;
+  byId('copy-setting').hidden = !/^articles\/[a-z\d-]+\/index\.html$/.test(path);
+  allowCopy.checked = /<html\b[^>]*\sdata-allow-copy(?:=|\s|>)/i.test(page.html);
   const settings = byId('password-settings');
   settings.hidden = !online || !/^articles\/[a-z\d-]+\/index\.html$/.test(path);
   const group = page.html.match(/id="encrypted-article" data-password-group="([^"]+)"/)?.[1];
@@ -607,8 +610,30 @@ pages.addEventListener('click', async event => {
   catch (error) { status.textContent = error.message; }
 });
 
-async function saveDraft() {
+const allowCopy = byId('allow-copy');
+allowCopy.addEventListener('change', () => {
+  dirty = true;
+  byId('save').disabled = false;
+  status.textContent = (allowCopy.checked ? '允许复制' : '禁止复制') + (online ? '，提交后生效' : '，保存后生效');
+  updateSubmit();
+});
+
+// Apply the per-article setting after capturing the preview or canvas, without
+// rewriting encrypted content or reserializing the rest of the document.
+function capturePage() {
   capture();
+  if (byId('copy-setting').hidden) return;
+  const page = active.encrypted ? active.html : source.value;
+  const html = page.replace(/<html\b[^>]*>/i, tag => {
+    const clean = tag.replace(/\sdata-allow-copy(?:="[^"]*"|='[^']*')?(?=\s|>)/i, '');
+    return allowCopy.checked ? clean.slice(0,-1) + ' data-allow-copy="">' : clean;
+  });
+  if (active.encrypted) active.html = html;
+  else source.value = html;
+}
+
+async function saveDraft() {
+  capturePage();
   const current = active;
   const revision = source.value;
   const data = current.encrypted ?
@@ -630,7 +655,7 @@ byId('save').addEventListener('click', async () => {
     catch (error) { status.textContent = error.message; }
     return;
   }
-  capture();
+  capturePage();
   const save = byId('save');
   save.disabled = true;
   commitLink.hidden = true;
@@ -638,7 +663,7 @@ byId('save').addEventListener('click', async () => {
   try {
     const revision = source.value;
     const current = active;
-    const data = { version:current.version, [current.encrypted ? 'markdown' : 'html']:revision };
+    const data = { version:current.version, html:current.encrypted ? current.html : revision, ...(current.encrypted ? {markdown:revision} : {}) };
     const result = await api('/api/page?path=' + encodeURIComponent(current.path), 'PUT', data);
     if (active !== current) return;
     active.version = result.version;

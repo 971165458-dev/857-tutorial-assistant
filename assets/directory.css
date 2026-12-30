@@ -187,3 +187,18 @@
   .article-content .tutorial-section[data-layout="image-text"] img { order: -1; }
   .article-content .tutorial-section[data-layout="text-icon"] { grid-template-columns: minmax(0, 1fr) auto; }
 }
+
+[data-copy-restricted] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+[data-copy-restricted] :is(input, textarea, select, [contenteditable="true"], dialog, video, audio, iframe, button) {
+  -webkit-user-select: auto;
+  user-select: auto;
+  -webkit-touch-callout: default;
+}
+[data-copy-restricted] dialog [data-value] {
+  -webkit-user-select: text;
+  user-select: text;
+}
