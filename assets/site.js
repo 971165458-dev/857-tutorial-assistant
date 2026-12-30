@@ -9,21 +9,33 @@ document.addEventListener('DOMContentLoaded', () => {
   const main = article.closest('main');
   main.dataset.copyRestricted = '';
   const exempt = 'input, textarea, select, [contenteditable="true"], dialog, video, audio, iframe, button';
-  function restricted(node) {
+  function inControl(node) {
     const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return main.contains(element) && !element.closest(exempt);
+    return element?.closest?.(exempt);
   }
   function blockCopy(event) {
-    if (event.target.closest(exempt)) return;
+    if (event.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
     const selection = window.getSelection();
-    if (restricted(selection?.anchorNode) || restricted(selection?.focusNode) ||
-        (selection?.isCollapsed && restricted(event.target))) event.preventDefault();
+    if (!selection || selection.isCollapsed) {
+      if (main.contains(event.target) && !inControl(event.target)) event.preventDefault();
+      return;
+    }
+    // Select All and drags from outside the article can have both ends outside main.
+    for (let i = 0; i < selection.rangeCount; i++) {
+      const range = selection.getRangeAt(i);
+      if (range.intersectsNode(main) && !inControl(range.commonAncestorContainer)) {
+        event.preventDefault();
+        return;
+      }
+    }
   }
-  document.addEventListener('copy', blockCopy);
+  document.addEventListener('copy', blockCopy, true);
   document.addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') blockCopy(event);
-  });
-  main.addEventListener('contextmenu', event => {
-    if (restricted(event.target)) event.preventDefault();
-  });
+  }, true);
+  for (const type of ['selectstart','contextmenu']) {
+    main.addEventListener(type, event => {
+      if (!inControl(event.target)) event.preventDefault();
+    }, true);
+  }
 });

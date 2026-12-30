@@ -392,7 +392,8 @@
     page.body.dataset.page = 'directory';
     const stylesheet = page.createElement('link');
     stylesheet.rel = 'stylesheet';
-    stylesheet.href = '../../assets/directory.css';
+    stylesheet.href = '../../assets/directory.css?v=copy-2';
+    page.querySelector('script[src*="/assets/site.js"]').src = '../../assets/site.js?v=copy-2';
     page.head.append(stylesheet);
     const main = page.querySelector('main');
     main.classList.add('directory-panel');

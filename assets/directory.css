@@ -188,17 +188,19 @@
   .article-content .tutorial-section[data-layout="text-icon"] { grid-template-columns: minmax(0, 1fr) auto; }
 }
 
+/* Apply before deferred scripts run, including to content inserted on unlock. */
+html:not([data-allow-copy]):not(:has([data-admin-preview])) main:has(.article-content),
 [data-copy-restricted] {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
 }
-[data-copy-restricted] :is(input, textarea, select, [contenteditable="true"], dialog, video, audio, iframe, button) {
+main:has(.article-content) :is(input, textarea, select, [contenteditable="true"], dialog, video, audio, iframe, button) {
   -webkit-user-select: auto;
   user-select: auto;
   -webkit-touch-callout: default;
 }
-[data-copy-restricted] dialog [data-value] {
+main dialog [data-value] {
   -webkit-user-select: text;
   user-select: text;
 }
