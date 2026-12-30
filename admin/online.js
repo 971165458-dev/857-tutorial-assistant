@@ -207,25 +207,139 @@
     return {version:await version(data.markdown ?? data.html),pending:drafts.size};
   }
 
+  // Keep the published manifest for decryption until all drafts commit together.
+  const passwordChanges = new Map();
+  const manifestPath = 'daily-password.json';
+  const articlePath = /^articles\/[a-z\d-]+\/index\.html$/;
+  async function passwordGroups() {
+    const manifest = JSON.parse(await cachedRead(manifestPath,snapshot));
+    const members = new Map();
+    for (const path of new Set([...snapshot.paths,...drafts.keys()])) {
+      if (!articlePath.test(path) || drafts.get(path)?.deleted) continue;
+      const html = drafts.get(path)?.html ?? await cachedRead(path,snapshot);
+      const group = html.match(encrypted)?.[2];
+      if (!group) continue;
+      if (!members.has(group)) members.set(group,[]);
+      members.get(group).push(path);
+    }
+    return {manifest,members};
+  }
+
+  function changeProtection(article,group) {
+    const page = new DOMParser().parseFromString(article.html,'text/html');
+    const body = page.querySelector('article.article-content');
+    if (!body) throw new Error('找不到文章正文。');
+    let markdown = article.markdown;
+    if (!group) {
+      if (markdown === undefined) return article;
+      body.innerHTML = body.hasAttribute('data-html-source') ? markdown : marked.parse(markdown);
+      body.hidden = false;
+      body.removeAttribute('data-article-content');
+      body.removeAttribute('data-html-source');
+      page.querySelectorAll('[data-unlock],#encrypted-article,script[src*="/article-unlock.js"],script[src*="/marked.umd.js"]').forEach(node => node.remove());
+      markdown = undefined;
+    } else if (markdown === undefined) {
+      // Keep the optional dialog and its card template outside the encrypted text.
+      const dialog = body.querySelector('#shared-apple-id-dialog');
+      const card = body.querySelector('template[data-shared-apple-id-card]');
+      if (dialog && card) {
+        body.after(dialog,card);
+        const widget = page.querySelector('script[src*="/shared-apple-ids.js"]');
+        if (widget) widget.setAttribute('src','../../assets/ui/shared-apple-ids.js?v=groups-1');
+      }
+      markdown = body.innerHTML;
+      body.replaceChildren();
+      body.hidden = true;
+      body.dataset.articleContent = '';
+      body.dataset.htmlSource = '';
+      body.before(document.getElementById('unlock-template').content.cloneNode(true));
+      const payload = page.createElement('script');
+      payload.type = 'application/octet-stream';
+      payload.id = 'encrypted-article';
+      payload.dataset.passwordGroup = group;
+      payload.textContent = 'pending';
+      body.before(payload);
+      for (const file of ['vendor/marked.umd.js','ui/article-unlock.js?v=groups-1']) {
+        const script = page.createElement('script');
+        script.src = '../../assets/' + file;
+        script.defer = true;
+        page.head.append(script);
+      }
+    } else {
+      page.getElementById('encrypted-article').dataset.passwordGroup = group;
+    }
+    const html = '<!doctype html>\n' + page.documentElement.outerHTML + '\n';
+    if (group && html.match(encrypted)?.[2] !== group) throw new Error('保存密码组失败，请检查文章格式。');
+    return {base:article.base,html,markdown};
+  }
+
+  async function protection(path,method,data) {
+    if (!articlePath.test(path)) throw new Error('请选择教程文章。');
+    const article = await pageDraft(path);
+    const {manifest,members} = await passwordGroups();
+    const current = article.html.match(encrypted)?.[2] ?? '';
+    if (method === 'GET') return {current,groups:[...members].map(([name,paths]) => ({name,count:paths.length}))};
+    const {group,password,create} = data;
+    if (group && !/^[\p{L}\p{N}_ -]{1,32}$/u.test(group)) throw new Error('组名限 1–32 个字，可用文字、数字、空格、短横线和下划线。');
+    if (create && (!group || members.has(group))) throw new Error('请输入尚未使用的分组名称。');
+    if (!create && group && !members.has(group)) throw new Error('分组不存在。');
+    if ((create || password) && !/^\d{4}$/.test(password)) throw new Error('请输入四位数字密码。');
+    const changes = new Map();
+    if (password && group) {
+      for (const name of members.keys()) {
+        if (name !== group && (passwordChanges.get(name) ?? manifest.passwords[name]) === password)
+          throw new Error('密码与其他组重复，请换一个。');
+      }
+      for (const member of members.get(group) ?? []) changes.set(member,await pageDraft(member));
+    }
+    if (group !== current) changes.set(path,changeProtection(article,group));
+    if (group && password) passwordChanges.set(group,password);
+    for (const [key,value] of changes) drafts.set(key,value);
+    return {pending:drafts.size,changed:changes.size};
+  }
+
   async function submitDrafts() {
     if (!drafts.size) return {unchanged:true,pending:0};
     const pending = new Map(drafts);
     const revision = await head();
     const current = revision === snapshot.revision ? snapshot : {revision,files:new Map()};
+    const affectsGroups = [...pending.values()].some(draft =>
+      draft.base?.match(encrypted)?.[2] !== draft.html?.match(encrypted)?.[2]);
+    const updateManifest = affectsGroups || passwordChanges.size > 0;
+    if (updateManifest && revision !== snapshot.revision) throw new Error('仓库已更新。为避免覆盖最新密码，请先备份未提交的修改，再刷新后台重新设置。');
     const files = Object.fromEntries(await Promise.all([...pending].map(async ([path, draft]) => {
       const published = revision === snapshot.revision ? draft.base : await read(path,revision,true);
       if (published !== draft.base) throw new Error('远端页面已有更新，草稿已保留。请核对页面 ' + path + ' 后再提交。');
       if (draft.deleted) return [path,null];
       if (draft.markdown === undefined) return [path,draft.html];
-      const locked = published.match(encrypted);
+      const locked = draft.html.match(encrypted);
+      if (!locked) throw new Error('缺少加密文章模板。');
+      const override = passwordChanges.get(locked[2]);
+      const encryptionKey = override
+        ? await crypto.subtle.importKey('raw',await hash(override),'AES-GCM',false,['encrypt'])
+        : await key(locked[2],current);
       const iv = crypto.getRandomValues(new Uint8Array(12));
-      const payload = new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},await key(locked[2],current),text.encode(draft.markdown)));
+      const payload = new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},encryptionKey,text.encode(draft.markdown)));
       const encryptedBody = new Uint8Array(iv.length + payload.length);
       encryptedBody.set(iv);
       encryptedBody.set(payload,iv.length);
       return [path,draft.html.replace(encrypted, (_, open, _group, _payload, close) => open + base64(encryptedBody) + close)];
     })));
+    if (updateManifest) {
+      const {manifest,members} = await passwordGroups();
+      const passwords = Object.fromEntries([...members.keys()].map(name => {
+        const password = passwordChanges.get(name) ?? manifest.passwords[name];
+        if (!/^\d{4}$/.test(password)) throw new Error('缺少有效的分组密码。');
+        return [name,password];
+      }));
+      if (JSON.stringify(passwords) !== JSON.stringify(manifest.passwords)) {
+        manifest.passwords = passwords;
+        manifest.updatedAt = new Date().toISOString();
+        files[manifestPath] = JSON.stringify(manifest,null,2) + '\n';
+      }
+    }
     const saved = await commit(files,revision,'更新教程助手页面');
+    passwordChanges.clear();
     for (const path of pending.keys()) drafts.delete(path);
     return {commit:saved,pending:drafts.size};
   }
@@ -320,6 +434,7 @@
     },
     async api(url, method, data) {
       const route = new URL(url, location.href);
+      if (route.pathname === '/api/protection') return protection(route.searchParams.get('path'),method,data);
       if (route.pathname === '/api/pages') return listPages(route.searchParams.has('refresh'));
       if (route.pathname === '/api/page') return editPage(route.searchParams.get('path'),method,data);
       if (route.pathname === '/api/tutorial' && method === 'DELETE') return deleteTutorial(data);

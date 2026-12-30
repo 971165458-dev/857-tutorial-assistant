@@ -8,12 +8,12 @@
   <meta name="editor-token" content="__EDITOR_TOKEN__">
   <meta name="auto-publish" content="__AUTO_PUBLISH__">
   <title>教程助手后台</title>
-  <link rel="stylesheet" href="style.css?v=menus-1">
+  <link rel="stylesheet" href="style.css?v=passwords-1">
   <link rel="stylesheet" href="../assets/admin-editor/canvas.css?v=video-size-1">
   <script src="../assets/vendor/marked.umd.js" defer></script>
   <script src="../assets/admin-editor/canvas.js?v=main-editor-2" defer></script>
-  <script src="online.js?v=menus-1" defer></script>
-  <script src="editor.js?v=menus-1" defer></script>
+  <script src="online.js?v=passwords-1" defer></script>
+  <script src="editor.js?v=passwords-1" defer></script>
 </head>
 <body>
   <aside class="sidebar">
@@ -31,6 +31,7 @@
       <div class="actions">
         <a id="commit-link" target="_blank" rel="noopener noreferrer" hidden>查看提交</a>
         <button type="button" id="main-editor-mode" hidden>主站编辑</button>
+        <button type="button" id="password-settings" hidden>密码设置</button>
         <button type="button" id="delete-article" hidden>删除文章</button>
         <button type="button" id="mode" disabled>HTML 源码</button>
         <button type="button" id="save" class="primary" disabled>保存页面</button>
@@ -90,6 +91,32 @@
       <div id="main-article-editor" data-theme="light" hidden></div>
     </div>
   </main>
+  <template id="unlock-template"><form class="article-unlock" data-unlock aria-labelledby="unlock-title">
+      <div class="unlock-icon" aria-hidden="true">🔒</div>
+      <h2 id="unlock-title">这是一篇加密文章</h2>
+      <p class="unlock-hint">输入密码后可阅读教程。</p>
+      <div class="unlock-fields">
+        <input type="password" name="password" aria-label="文章密码" placeholder="文章密码" autocomplete="current-password" required>
+        <button type="submit" disabled>解锁文章</button>
+      </div>
+      <p role="status" aria-live="polite"></p>
+    </form></template>
+  <dialog id="password-dialog" aria-labelledby="password-title">
+    <form id="password-form">
+      <h2 id="password-title">文章密码设置</h2>
+      <p id="password-article"></p>
+      <label>阅读权限与密码组<select id="password-group"></select></label>
+      <label id="group-name-label" hidden>新分组名称<input id="group-name" maxlength="32" placeholder="例如 安卓教程"></label>
+      <label id="group-password-label" hidden>今日密码<input id="group-password" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="输入四位数字"></label>
+      <p id="group-impact"></p>
+      <p>密码每天自动更新，并在公开的密码查看页显示。请勿使用私人密码。</p>
+      <p id="password-error" role="alert"></p>
+      <div class="actions">
+        <button type="button" id="password-cancel">取消</button>
+        <button class="primary" type="submit">保留草稿</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="delete-dialog" aria-labelledby="delete-title">
     <h2 id="delete-title">删除文章？</h2>
     <strong id="delete-name"></strong>

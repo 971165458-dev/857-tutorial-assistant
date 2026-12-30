@@ -28,7 +28,12 @@
       if (!response.ok) throw new Error('Password file unavailable');
       const data = await response.json();
       const entries = Object.entries(data.passwords ?? {});
-      if (!entries.length) throw new Error('Password entries missing');
+      if (!entries.length) {
+        grid.textContent = '暂无使用密码的文章';
+        lastReadDate = dateInBeijing(new Date());
+        error.hidden = true;
+        return;
+      }
       const cards = entries.map(([name, password]) => {
         const card = template.content.firstElementChild.cloneNode(true);
         card.querySelector('h2').textContent = name;

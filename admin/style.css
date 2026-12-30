@@ -144,3 +144,7 @@ dialog .actions { justify-content: flex-end; }
   main { padding: 14px; }
   #toolbar, .preview-stage { padding: 8px; }
 }
+#password-dialog p { color: var(--muted); margin-bottom: 12px; overflow-wrap: anywhere; }
+#password-dialog #password-article { font-weight: 600; color: var(--primary); }
+#password-dialog #password-error { color: #a32424; }
+#password-dialog select { min-width: 0; width: 100%; }

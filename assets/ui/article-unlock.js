@@ -49,6 +49,16 @@
       }
       const tag = child.localName;
       if (!tag || remove.has(tag)) continue;
+      if (tag === 'button' && child.hasAttribute('data-shared-apple-id-open') && document.getElementById('shared-apple-id-dialog')) {
+        const trigger = document.createElement('button');
+        trigger.type = 'button';
+        trigger.className = 'shared-apple-id-open';
+        trigger.dataset.sharedAppleIdOpen = '';
+        trigger.setAttribute('aria-haspopup','dialog');
+        trigger.textContent = child.textContent;
+        output.append(trigger);
+        continue;
+      }
       if (!allowed.has(tag)) { clean(child, output); continue; }
       const node = document.createElement(tag);
       for (const attr of ['href', 'src']) {
@@ -78,7 +88,7 @@
       if (/^(?:#[\da-f]{3,8}|rgba?\([\d.,\s]+\))$/i.test(color ?? '')) node.style.color = color;
       if (/^(left|center|right)$/.test(align ?? '')) node.style.textAlign = align;
       for (const name of child.classList) {
-        if (/^(tutorial-[\w-]+|article-video)$/.test(name)) node.classList.add(name);
+        if (/^(tutorial-[\w-]+|article-video|shared-apple-id-trigger)$/.test(name)) node.classList.add(name);
       }
       const layout = child.getAttribute('data-layout');
       if (node.classList.contains('tutorial-section') && /^(text|text-image|image-text|text-icon)$/.test(layout)) node.dataset.layout = layout;
@@ -103,7 +113,8 @@
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(password));
       const key = await crypto.subtle.importKey('raw', digest, 'AES-GCM', false, ['decrypt']);
       const source = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12) }, key, bytes.slice(12));
-      const parsed = new DOMParser().parseFromString(marked.parse(new TextDecoder().decode(source)), 'text/html');
+      const raw = new TextDecoder().decode(source);
+      const parsed = new DOMParser().parseFromString(content.hasAttribute('data-html-source') ? raw : marked.parse(raw), 'text/html');
       const nodes = document.createDocumentFragment();
       clean(parsed.body, nodes);
       content.replaceChildren(nodes);

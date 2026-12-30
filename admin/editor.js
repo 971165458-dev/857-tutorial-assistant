@@ -153,7 +153,7 @@ function render() {
   if (active.encrypted) {
     const article = doc.querySelector('[data-article-content]');
     const rendered = doc.createElement('template');
-    rendered.innerHTML = marked.parse(source.value);
+    rendered.innerHTML = article.hasAttribute('data-html-source') ? source.value : marked.parse(source.value);
     article.replaceChildren(rendered.content);
     article.hidden = false;
     doc.querySelector('[data-unlock]')?.remove();
@@ -284,6 +284,10 @@ async function openPage(path) {
     return;
   }
   if (request !== opening) return;
+  const settings = byId('password-settings');
+  settings.hidden = !online || !/^articles\/[a-z\d-]+\/index\.html$/.test(path);
+  const group = page.html.match(/id="encrypted-article" data-password-group="([^"]+)"/)?.[1];
+  settings.textContent = group ? '密码设置 · ' + group : '密码设置';
   byId('delete-article').hidden = !/^articles\/(?!ash[79]\/)[a-z0-9-]+\/index\.html$/.test(path);
   active = { path, version:page.version, encrypted:page.markdown !== undefined, html:page.html };
   pages.querySelector('[aria-current]')?.removeAttribute('aria-current');
@@ -718,6 +722,78 @@ async function linkedPages(target) {
   }
   return changes;
 }
+
+const passwordDialog = byId('password-dialog');
+const groupSelect = byId('password-group');
+const groupPassword = byId('group-password');
+const groupName = byId('group-name');
+const passwordForm = byId('password-form');
+const protectionUrl = () => '/api/protection?path=' + encodeURIComponent(active.path);
+function updatePasswordForm() {
+  const creating = groupSelect.value === ':new';
+  const locked = Boolean(groupSelect.value);
+  byId('group-name-label').hidden = !creating;
+  byId('group-password-label').hidden = !locked;
+  groupName.required = groupPassword.required = creating;
+  groupPassword.placeholder = creating ? '输入四位数字' : '留空沿用该组密码';
+  groupPassword.value = '';
+  byId('password-error').textContent = '';
+  byId('group-impact').textContent = !locked ? '提交后任何人都能直接阅读正文。' :
+    creating ? '若要给这篇文章单独设密码，请为它新建一个组。' :
+    '填写新密码会同时修改该组所有文章的密码。仅想加入该组，请留空。';
+}
+groupSelect.onchange = updatePasswordForm;
+byId('password-settings').onclick = async () => {
+  if (submitting || !active) return;
+  if (unfinishedCanvas()) {
+    status.textContent = '请先在画布中保留草稿，再设置文章密码。';
+    return;
+  }
+  const submit = passwordForm.querySelector('[type=submit]');
+  passwordForm.reset();
+  groupSelect.replaceChildren(new Option('正在读取…',''));
+  updatePasswordForm();
+  byId('password-article').textContent = byId('title').textContent;
+  submit.disabled = true;
+  passwordDialog.showModal();
+  try {
+    if (dirty) await saveDraft();
+    const {current,groups} = await api(protectionUrl());
+    groupSelect.replaceChildren(new Option('公开阅读（无需密码）',''),
+      ...groups.map(group => new Option(group.name + '（' + group.count + ' 篇）',group.name)),
+      new Option('＋ 新建密码组',':new'));
+    groupSelect.value = current;
+    updatePasswordForm();
+    submit.disabled = false;
+  } catch (error) {
+    byId('password-error').textContent = error.message;
+  }
+};
+byId('password-cancel').onclick = () => passwordDialog.close();
+passwordDialog.onclose = () => passwordForm.reset();
+passwordForm.onsubmit = async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  const create = groupSelect.value === ':new';
+  const group = create ? groupName.value.trim() : groupSelect.value;
+  const password = groupPassword.value.trim();
+  if (password && !create && !confirm('确认更新「' + group + '」组全部文章的今日密码？')) return;
+  button.disabled = true;
+  try {
+    const result = await api(protectionUrl(),'PUT',{group,password,create});
+    pending = result.pending;
+    updateSubmit();
+    if (result.changed) {
+      await openPage(active.path);
+      status.textContent = '密码设置已暂存，提交到 GitHub 后生效。';
+    }
+    passwordDialog.close();
+  } catch (error) {
+    byId('password-error').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+};
 
 const deletion = byId('delete-dialog');
 const confirmDelete = byId('delete-confirm');

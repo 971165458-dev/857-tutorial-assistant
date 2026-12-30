@@ -91,7 +91,8 @@
     }
   }
 
-  document.querySelector('[data-shared-apple-id-open]').addEventListener('click', () => {
+  document.addEventListener('click', event => {
+    if (!event.target.closest('[data-shared-apple-id-open]')) return;
     dialog.showModal();
     refresh();
   });
