@@ -39,7 +39,7 @@ function updateSubmit() {
 }
 
 function guideList() {
-  return preview.contentDocument?.querySelector('body[data-page="device"] main > .account-options, body[data-page="tutorials"] main > .tutorial-list');
+  return preview.contentDocument?.querySelector('[data-account-options], body[data-page="device"] main > .account-options, body[data-page="tutorials"] main > .tutorial-list');
 }
 
 function guideOption(element) {
@@ -78,7 +78,7 @@ async function loadPages(refresh = false) {
     button.type = 'button';
     button.className = 'page-link';
     button.dataset.path = path;
-    button.textContent = parser.parseFromString(title, 'text/html').body.textContent;
+    button.textContent = path === 'index.html' ? '网站首页' : parser.parseFromString(title, 'text/html').body.textContent;
     if (path.includes('/tutorials/')) {
       const platform = {telegram:'Telegram',x:'X',tiktok:'TikTok'}[path.split('/')[0]];
       button.textContent = platform + ' · ' + (path.endsWith('/ios.html') ? '苹果' : '安卓(鸿蒙)');
@@ -356,19 +356,21 @@ function isWebAddress(value) {
 }
 
 function updateMenuActions() {
+  const home = guideList()?.hasAttribute('data-account-options');
   const menu = guideList()?.matches('ul');
-  const row = menu && guideOption(selected)?.closest('li');
-  for (const id of ['edit-menu','menu-up','menu-down']) byId(id).hidden = !menu;
+  const row = home ? guideOption(selected) : menu && guideOption(selected)?.closest('li');
+  for (const id of ['edit-menu','menu-up','menu-down']) byId(id).hidden = !menu && !home;
+  byId('edit-menu').textContent = home ? '编辑按钮' : '编辑菜单项';
   byId('edit-menu').disabled = !row;
   byId('menu-up').disabled = !row || !row.previousElementSibling;
   byId('menu-down').disabled = !row || !row.nextElementSibling;
-  byId('add-guide-option').textContent = menu ? '新增菜单项' : '新增引导按钮';
+  byId('add-guide-option').textContent = home ? '新增首页按钮' : menu ? '新增菜单项' : '新增引导按钮';
   removeGuide.textContent = menu ? '移除菜单项' : '删除选中按钮';
   removeGuide.title = menu ? '只移除入口，保留教程文章' : '';
 }
 
 function moveMenuItem(up) {
-  const row = guideOption(selected)?.closest('li');
+  const row = guideList()?.hasAttribute('data-account-options') ? guideOption(selected) : guideOption(selected)?.closest('li');
   if (!row) return;
   const neighbor = up ? row.previousElementSibling : row.nextElementSibling;
   if (!neighbor) return;
@@ -392,11 +394,17 @@ guideEditor.elements.link.oninput = () => { articlePicker.value = ''; };
 function showGuideForm(editing) {
   finishTextEdit();
   guideEditor.reset();
+  const home = guideList().hasAttribute('data-account-options');
+  for (const field of ['subtitle','icon','file']) guideEditor.elements[field].closest('label').hidden = !home;
   byId('menu-article-label').hidden = !guideList().matches('ul');
   guideEditor.dataset.mode = editing ? 'edit' : 'add';
   guideEditor.querySelector('[type="submit"]').textContent = editing ? '应用到预览' : '添加到预览';
   if (editing) {
-    guideEditor.elements.name.value = selected.textContent.trim();
+    guideEditor.elements.name.value = home ? selected.querySelector('.account-name > span')?.textContent ?? '' : selected.textContent.trim();
+    if (home) {
+      guideEditor.elements.subtitle.value = selected.querySelector('small')?.textContent ?? '';
+      guideEditor.elements.icon.value = selected.querySelector('img')?.getAttribute('src') ?? '';
+    }
     guideEditor.elements.link.value = selected.getAttribute('href') || '';
     articlePicker.value = guideEditor.elements.link.value;
     if (articlePicker.selectedIndex < 0) articlePicker.value = '';
@@ -411,7 +419,7 @@ byId('cancel-guide-option').addEventListener('click', () => {
   guideEditor.hidden = true;
   byId('add-guide-option').focus();
 });
-guideEditor.addEventListener('submit', event => {
+guideEditor.addEventListener('submit', async event => {
   event.preventDefault();
   const list = guideList();
   if (!list) return;
@@ -425,9 +433,38 @@ guideEditor.addEventListener('submit', event => {
   const editing = guideEditor.dataset.mode === 'edit';
   const option = editing ? guideOption(selected) : doc.createElement('a');
   if (!option) return;
-  option.classList.add('account-option');
-  option.setAttribute('href', link);
-  if (editing) {
+  if (list.hasAttribute('data-account-options')) {
+    let src;
+    const submit = guideEditor.querySelector('[type=submit]');
+    submit.disabled = true;
+    try {
+      src = await imageSource(guideEditor.elements.icon.value.trim(),guideEditor.elements.file.files[0]);
+    } catch (error) {
+      byId('guide-error').textContent = error.message;
+      return;
+    } finally {
+      submit.disabled = false;
+    }
+    if (guideEditor.hidden || list !== guideList() || (editing && selected !== option)) return;
+    const badge = option.querySelector('.account-icon') ?? doc.createElement('span');
+    badge.classList.add('account-icon');
+    badge.setAttribute('aria-hidden','true');
+    if (src) {
+      const icon = doc.createElement('img');
+      icon.setAttribute('src',src);
+      icon.alt = '';
+      badge.replaceChildren(icon);
+    } else badge.textContent = Array.from(name)[0];
+    const label = doc.createElement('span');
+    label.className = 'account-name';
+    const title = doc.createElement('span');
+    title.textContent = name;
+    const subtitle = doc.createElement('small');
+    subtitle.textContent = guideEditor.elements.subtitle.value.trim();
+    label.append(title,subtitle);
+    option.replaceChildren(badge,label);
+    if (!editing) list.append(option);
+  } else if (editing) {
     option.textContent = name;
   } else if (list.matches('ul')) {
     const item = doc.createElement('li');
@@ -441,6 +478,8 @@ guideEditor.addEventListener('submit', event => {
     option.append(label);
     list.append(option);
   }
+  option.classList.add('account-option');
+  option.setAttribute('href', link);
   selectElement(option);
   cardEditor.hidden = true;
   byId('edit').disabled = false;
@@ -453,6 +492,7 @@ guideEditor.addEventListener('submit', event => {
 removeGuide.addEventListener('click', () => {
   const option = guideOption(selected);
   if (!option) return;
+  if (guideList().hasAttribute('data-account-options') && !confirm('移除这个首页按钮？对应页面和教程会保留。')) return;
   selectElement(null);
   const item = option.closest('li');
   if (item?.parentElement === guideList()) item.remove();
@@ -462,6 +502,24 @@ removeGuide.addEventListener('click', () => {
   byId('add-guide-option').focus();
   markDirty();
 });
+
+async function imageSource(src,file) {
+  if (file?.size) {
+    if (file.size > 1024 * 1024 || !['image/png','image/jpeg','image/webp','image/gif'].includes(file.type)) {
+      throw new Error('请上传 1 MB 以内的 PNG、JPEG、WebP 或 GIF 图片。');
+    }
+    return new Promise((resolve,reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('无法读取图片，请重试。'));
+      reader.readAsDataURL(file);
+    });
+  }
+  if (src && !isWebAddress(src) && !/^data:image\/(?:png|jpeg|webp|gif);base64,[a-z\d+/]+=*$/i.test(src)) {
+    throw new Error('请填写图片网址或相对路径，或直接上传图片。');
+  }
+  return src;
+}
 
 cardEditor.addEventListener('submit', async event => {
   event.preventDefault();
@@ -477,28 +535,13 @@ cardEditor.addEventListener('submit', async event => {
     error.textContent = '请填写名称以及网页链接或相对路径。';
     return;
   }
-  if (file.size) {
-    if (file.size > 1024 * 1024 || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
-      error.textContent = '请上传 1 MB 以内的 PNG、JPEG、WebP 或 GIF 图片。';
-      return;
-    }
-    try {
-      const reader = new FileReader();
-      src = await new Promise((resolve, reject) => {
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-    } catch {
-      if (card === selected) error.textContent = '无法读取图片，请重试。';
-      return;
-    }
-  }
-  if (card !== selected || !visual || cardEditor.hidden) return;
-  if (src && !isWebAddress(src) && !/^data:image\/(?:png|jpeg|webp|gif);base64,[a-z\d+/]+=*$/i.test(src)) {
-    error.textContent = '请填写图片网址或相对路径，或直接上传图片。';
+  try {
+    src = await imageSource(src,file);
+  } catch (failure) {
+    error.textContent = failure.message;
     return;
   }
+  if (card !== selected || !visual || cardEditor.hidden) return;
   let heading = card.querySelector('h2, h3');
   if (!heading) {
     heading = card.ownerDocument.createElement('h3');
@@ -527,6 +570,7 @@ cardEditor.addEventListener('submit', async event => {
 
 byId('edit').addEventListener('click', () => {
   if (!selected) return;
+  if (guideOption(selected) && guideList().hasAttribute('data-account-options')) return showGuideForm(true);
   const text = selected.querySelector('.account-name') ?? selected;
   text.contentEditable = 'true';
   text.focus();
@@ -599,6 +643,12 @@ byId('mode').addEventListener('click', () => {
   visual = !visual;
   showMode();
 });
+byId('home-settings').onclick = () => {
+  search.value = '';
+  filterPages();
+  if (active?.path === 'index.html' && !visual) byId('mode').click();
+  else pages.querySelector('[data-path="index.html"]')?.click();
+};
 pages.addEventListener('click', async event => {
   const path = event.target.closest('[data-path]')?.dataset.path;
   if (!path || path === active?.path || submitting) return;
